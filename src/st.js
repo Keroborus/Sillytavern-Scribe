@@ -317,7 +317,8 @@ function presetMaxTokens(ctx, profile, presetName) {
 
 /**
  * Sends the messages through the chosen connection profile (never the main connection).
- * The completion preset is swapped in on the live profile for this one request, then put back.
+ * 0.15.2: the saved profile is never changed. SillyTavern reads the profile as soon as sendRequest is called (before its
+ * first await), so a copy with Scribe's completion preset stands in for that moment only and the real one goes straight back.
  */
 export async function send(messages, { signal } = {}) {
     const ctx = getContext();
@@ -328,17 +329,22 @@ export async function send(messages, { signal } = {}) {
     if (!svc) throw new Error('ConnectionManagerRequestService is not available');
     const profile = svc.getProfile(found.id);
     const override = s.completionPreset && s.completionPreset !== 'current';
-    const original = profile.preset;
-    if (override) profile.preset = s.completionPreset;
-    try {
-        const presetName = override ? s.completionPreset : original;
-        const maxTokens = Number(s.responseLength) || presetMaxTokens(ctx, profile, presetName) || 2000;
-        const res = await svc.sendRequest(found.id, messages, maxTokens, { extractData: true, includePreset: true, signal });
-        if (!res?.content) throw new Error('Empty reply');
-        return String(res.content);
-    } finally {
-        if (override) profile.preset = original;
+    const presetName = override ? s.completionPreset : profile.preset;
+    const maxTokens = Number(s.responseLength) || presetMaxTokens(ctx, profile, presetName) || 2000;
+    const request = () => svc.sendRequest(found.id, messages, maxTokens, { extractData: true, includePreset: true, signal });
+    let pending;
+    if (override && profile.preset !== presetName) {
+        const list = ctx.extensionSettings.connectionManager.profiles;
+        const i = list.findIndex((p) => p.id === found.id);
+        const real = list[i];
+        list[i] = { ...real, preset: presetName };
+        try { pending = request(); } finally { list[i] = real; }
+    } else {
+        pending = request();
     }
+    const res = await pending;
+    if (!res?.content) throw new Error('Empty reply');
+    return String(res.content);
 }
 
 // ---------------------------------------------------------------------------------------------

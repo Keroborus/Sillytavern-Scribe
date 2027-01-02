@@ -7,6 +7,6 @@
     "css": "style.css",
     "generate_interceptor": "scribeGenerateInterceptor",
     "author": "Keely",
-    "version": "0.15.1",
+    "version": "0.15.2",
     "homePage": ""
 }
