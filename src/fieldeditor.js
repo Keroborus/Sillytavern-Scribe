@@ -31,7 +31,7 @@ const PROMPTS = [
     ['characterDescription', 'Each character description', 'Variables: {{char}}, {{charDescription}}'],
 ];
 const RULES = [
-    ['people', 'People list'], ['name', 'Name'], ['here', 'Here'], ['where', 'Where'], ['fields', 'Line before the group fields'],
+    ['people', 'People list'], ['name', 'Name'], ['here', 'Here'], ['where', 'Where'], ['exit', 'Exit (the line that shows someone leaving)'], ['fields', 'Line before the group fields'],
 ];
 const REMINDERS = [
     ['reminderPresence', 'Presence reminder (end of the request)', () => 'Reminder: Here is true only for people physically in the scene\'s location at the end of the latest message…'],

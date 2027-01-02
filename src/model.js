@@ -11,7 +11,7 @@
 
 export const STATE_VERSION = 1;
 export const TIERS = ['main', 'support', 'npc'];
-const RESERVED = new Set(['tier', 'here', 'where', 'name']);
+const RESERVED = new Set(['tier', 'here', 'where', 'name', 'exit']);
 
 const norm = (s) => String(s ?? '').trim().toLowerCase();
 const squash = (s) => norm(s).replace(/[\s_-]+/g, '');
@@ -354,7 +354,7 @@ export function renderGroups(state, cfg, { skeleton = false } = {}) {
     const presentLabel = cfg.presence.present?.label || 'CharactersPresent';
     const awayLabel = cfg.presence.away?.label || 'Whereabouts';
     out[presentLabel] = skeleton ? ['<name>'] : people.filter(([, p]) => p.here).map(([n]) => n);
-    out[awayLabel] = skeleton ? '<Name: place; Name: place>' : formatWhereabouts(people.filter(([, p]) => !p.here && p.tier !== 'npc').map(([name, p]) => ({ name, place: p.where })));
+    out[awayLabel] = skeleton ? '<Name: place; Name: place>' : formatWhereabouts(people.filter(([, p]) => !p.here).map(([name, p]) => ({ name, place: p.where })));
     for (const tier of TIERS) {
         const label = cfg.groupNames[tier];
         if (!label) continue;
@@ -401,7 +401,6 @@ export function renderPeople(state, cfg, { skeleton = false } = {}) {
         return out;
     }
     out.People = Object.entries(state.people || {})
-        .filter(([, p]) => p.here || p.tier !== 'npc')
         .map(([name, p]) => {
             if (!p.here) return { Name: name, Here: false, Where: p.where || 'Unknown' };
             return { Name: name, Here: true, ...Object.fromEntries(cfg.tiers[p.tier || 'npc'].map((f) => [peopleLabel(f), p[f.key] ?? ''])) };
@@ -423,10 +422,11 @@ function adaptForPeople(text, cfg) {
 }
 
 export const PEOPLE_RULES = {
-    people: 'One entry per person the story is tracking. Start from the previous list and keep every main and supporting character in it, in the same order, whether they are in the scene or not. Add a main or supporting character from the Cast section, or someone under "Also track", only once the text shows them or says where they are; never add an entry just to say their place is unknown. Add named NPCs who are in the scene; an NPC who leaves the scene is removed. Never list a person twice. Use the names as they appear in the previous list and the Cast section; leave out unnamed background figures (guards, servants, crowds).',
+    people: 'One entry per person the story is tracking. Start from the previous list and keep every main and supporting character in it, in the same order, whether they are in the scene or not. Add a main or supporting character from the Cast section, or someone under "Also track", only once the text shows them or says where they are; never add an entry just to say their place is unknown. Add named NPCs who are in the scene. A named NPC who leaves, or whom the scene leaves behind, stays in the list with Here false and a Where; only unnamed passers-by are removed. Never list a person twice. Use the names as they appear in the previous list and the Cast section; leave out unnamed background figures (guards, servants, crowds).',
     name: 'The person\'s name, as in the previous list or the Cast section.',
     here: 'true when the person is in the scene\'s location: the same room or open space, including across the room or busy with someone else. Moving to another spot in that space (the bar, the stage, a receiving line, the far end) is still Here: the spot goes in what they are doing. It becomes false only when the text shows them leaving that space; a message that doesn\'t mention someone does not mean they left. It becomes true when they arrive or are shown there.',
-    where: 'Only when Here is false (and then it is the only other field). A short place, plus a few words of activity only if the text gives one ("Compound, lab"). Keep it unless the text shows, mentions or clearly implies a move (someone says where they\'re going, a call or text from somewhere). When someone leaves, write where they said they were going, or "Left [place], destination unknown". Never the current location or part of it: anyone there is Here. If a place was never established, their usual base from their profile or lorebook; otherwise "Unknown".',
+    where: 'Only when Here is false (and then the only other field, apart from Exit). A short place, plus a few words of activity only if the text gives one ("Compound, lab"). Keep it unless the text shows, mentions or clearly implies a move (someone says where they\'re going, a call or text from somewhere). When someone leaves, write where they said they were going, or "Left [place], destination unknown". Leaving means going out of that room or space: someone who drifts to the buffet or the window, steps back or lets others talk is still Here. Never the current location or part of it: anyone there is Here. If a place was never established, their usual base from their profile or lorebook; otherwise "Unknown".',
+    exit: 'Only for someone who was Here in the previous tracker and is Here: false now, while the Location is the same: the sentence from the latest messages that shows them going out of the room or space, copied word for word. When a group goes, give the same sentence for each of them. Where is then a place outside this Location, or "Left [place], destination unknown". Without such a sentence they haven\'t left, so they stay Here: true. Going to the buffet, the window or the far end is not an exit. Leave Exit out for everyone else, and for people left behind when the scene moves.',
     fields: 'When Here is true, the person also gets the fields of their group (see the Cast section; the groups never change):',
 };
 
@@ -442,7 +442,7 @@ export function peopleRules(cfg) {
     return Object.fromEntries(Object.keys(PEOPLE_RULES).map((k) => [k, own[k] && String(own[k]).trim() ? own[k] : PEOPLE_RULES[k]]));
 }
 
-export function rulesPeople(cfg) {
+export function rulesPeople(cfg, { exit = true } = {}) {
     const lines = [];
     const R = peopleRules(cfg);
     for (const f of cfg.scene) if (f.prompt) lines.push(ruleLine(0, askOf(f), adaptForPeople(f.prompt, cfg)));
@@ -450,6 +450,7 @@ export function rulesPeople(cfg) {
     lines.push(ruleLine(1, 'Name', R.name));
     lines.push(ruleLine(1, 'Here', R.here));
     lines.push(ruleLine(1, 'Where', R.where));
+    if (exit) lines.push(ruleLine(1, 'Exit', R.exit));
     lines.push(`  ${R.fields}`);
     for (const tier of TIERS) {
         const list = cfg.tiers[tier];
@@ -488,7 +489,7 @@ export function parsePeople(obj, cfg) {
     const notes = [];
     const list = top.people;
     const all = anyTierFields(cfg);
-    const known = new Set(['name', 'here', 'where', ...all.flatMap((f) => [squash(peopleLabel(f)), squash(f.label), f.key])]);
+    const known = new Set(['name', 'here', 'where', 'exit', ...all.flatMap((f) => [squash(peopleLabel(f)), squash(f.label), f.key])]);
     const byPeopleLabel = (entry) => {
         const out = {};
         const e = {};
@@ -515,7 +516,7 @@ export function parsePeople(obj, cfg) {
         const key = findName(people, name) ?? name;
         if (people[key]) notes.push(`listed twice: ${name}`);
         const where = clean(entry.Where ?? entry.where);
-        people[key] = here ? { here: true, where: '', ...byPeopleLabel(entry) } : { here: false, where: where || 'Unknown' };
+        people[key] = here ? { here: true, where: '', ...byPeopleLabel(entry) } : { here: false, where: where || 'Unknown', ...(clean(entry.Exit ?? entry.exit) ? { exit: clean(entry.Exit ?? entry.exit) } : {}) };
         if (here && where) notes.push(`Here with a Where: ${name}`);
     }
     return { scene, people, notes };
@@ -606,7 +607,7 @@ export function mergeState(prev, parsed, cfg, cast, opts = {}) {
     if (skipped.length) notes.push(`not added (place unknown): ${skipped.join(', ')}`);
     for (const [name, old] of Object.entries(before.people)) {
         if (findName(st.people, name)) continue;
-        if (old.tier === 'npc') continue;
+        if (old.tier === 'npc' && !opts.keepNpc?.(name)) { if (old.here) notes.push(`left out by the reply: ${name}`); continue; }
         st.people[name] = { ...old };
         dropped.push(name);
     }

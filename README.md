@@ -20,7 +20,11 @@ These run on every tracker. Each one is a switch in the panel's **Automatic fixe
   - People don't vanish in bulk, and someone off-screen at the scene's place who is named is brought in.
   - **Another spot in the same room (0.13.1):** someone who was here and is listed off-screen beside a person who's still here ("Receiving line, being presented to Odin") is moved back in. "Left…", "Heading to…" or a phone call isn't.
   - **Your presence edits win (0.11.0):** when you take someone out, remove them or bring them in by hand in the editor, the next trackers keep it that way (none of the rules above undo it, and the model's undo is put back) unless the new message names them. It ends once a tracker shows them otherwise. Switch: *Keep my presence edits*.
-  - **Off-screen list ages out (0.11.0):** supporting characters who haven't been in the scene for 20 trackers (and aren't named in the last few messages) leave the off-screen list; the story brings them back when they appear. Main characters and Also track always stay. The number is under *Off-screen list: only your cast*; 0 turns it off.
+  - **"Left" has to be in the story (0.13.4):** when the model writes "Left <this place>, destination unknown" (or that they're still standing there) and the message doesn't show the person going out, they stay in the scene.
+  - **Spots in the room (0.13.5):** someone put off-screen at a spot in the scene's own room ("Far end of the hall, near the buffet") is still in the scene. A named NPC the model says came along when the scene moved stays, even if the message calls them something else.
+  - **Leaving needs a line from the story (0.14.0):** when someone goes off-screen while the scene stays in the same place, the model has to quote the sentence that shows them leaving (`Exit`). In the story: they're out, and no other check brings them back. Not in the story, or missing with nothing in the message showing them go or naming where they went: they stay. Switch under Automatic fixes; the instruction is under People rules in the field editor.
+  - **People with a name stay on the tracker (0.13.2):** an NPC with a name who was in the scene moves to the off-screen list when they leave or the scene moves on, instead of being removed. Roles (an attendant, Gunman 1) still drop off.
+  - **Off-screen list ages out (0.11.0):** supporting characters and named NPCs who haven't been in the scene for 60 trackers (and aren't named in the last few messages) leave the off-screen list; the story brings them back when they appear. Main characters and Also track always stay. The number is under *Off-screen list: only your cast*; 0 turns it off.
   - People who stayed behind when the scene moved stay there; when the scene comes back to them, they're in it again.
   - "Outside the room" or "leaving" never counts as in the room.
 - **Names:** aliases and full names are matched ("Rogers" = "Steve"), with an optional name lorebook.
@@ -138,3 +142,7 @@ The built-in fields keep the names other extensions read (Chronicle, Wardrobe, t
 - `display/`: the dock, message styles and weather icons (formerly Tracker Styles).
 
 Backups of every version are in `F:\Archive\Extensions\Scribe`.
+
+## Test: ask only who is here (0.15.0)
+
+Automatic fixes → Test, or `/scribe-presence from= to=`. Makes trackers for the same messages twice: the way in use, and with the simple question the tracker used until November 2026 (`Present`, a list of names), where code writes the off-screen list (where each person was last seen) and no presence rule runs. Each way builds on its own trackers. Results: `user/files/scribe-presence-<date>.json`. Daily trackers aren't affected. Code: `src/presentlist.js`.

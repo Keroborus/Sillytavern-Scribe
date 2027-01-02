@@ -2186,10 +2186,6 @@ html.tks-sc-dots-off #tks-banner .tks-sc-hue:not(.has-own) { visibility: hidden;
 #tks-banner .tks-sc-awaylist { display: grid; grid-template-columns: minmax(70px, auto) minmax(0, 1fr); gap: 5px 12px; padding: 4px 8px 6px; font-size: .88em; }
 #tks-banner .tks-sc-an { display: flex; align-items: center; gap: 5px; }
 #tks-banner .tks-sc-ap { color: var(--bn-mut); }
-/* coming up */
-#tks-banner .tks-sc-coming .tks-sc-thread { padding: 2px 8px 0; }
-#tks-banner .tks-sc-due { padding: 1px 8px 0; font-size: .8em; color: var(--bn-mut); }
-#tks-banner .tks-sc-due.is-late { color: var(--sc-hurt); }
 #tks-banner .tks-sc-pick { display: inline-flex; align-items: center; gap: 5px; }
 #tks-banner .tks-sc-pick input[type="color"] { width: 16px; height: 16px; padding: 0; border: 1px solid var(--bn-rule); border-radius: 50%; background: none; cursor: pointer; }
 #tks-banner .tks-sc-pick input[type="color"]::-webkit-color-swatch-wrapper { padding: 0; }

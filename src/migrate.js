@@ -3,7 +3,7 @@
 
 import { fieldsFromLegacy } from './model.js';
 
-export const SETTINGS_VERSION = 11;
+export const SETTINGS_VERSION = 14;
 
 export const DEFAULTS = {
     version: SETTINGS_VERSION,
@@ -17,6 +17,7 @@ export const DEFAULTS = {
     storyHidden: ['thought'], // person fields the story model never gets (stage 2)
     // checks (stage 2), each one can be turned off
     presenceGuard: true,      // checks.js guardPresence
+    exitProof: true,          // leaving needs a line from the story (0.14.0)
     massDrop: 3,
     offscreenListedOnly: true,// checks.js tidyOffscreen
     nameAliases: true,
@@ -27,7 +28,7 @@ export const DEFAULTS = {
     timeChecks: true,
     placeZones: '',          // 0.11.1: "Asgard = CET", one per line: the zone a place keeps
     handHolds: true,         // 0.11.0: your presence edits aren't undone
-    offscreenAge: 20,        // 0.11.0: supporting characters leave the off-screen list after this many trackers away (0: never)
+    offscreenAge: 60,        // 0.11.0: supporting characters leave the off-screen list after this many trackers away (0: never)
     vagueOutfits: true,
     lastKnown: true,
     worldInfo: true,

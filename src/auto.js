@@ -29,7 +29,14 @@ const status = { last: null, error: '', running: null };
 // skipped (so one bad message doesn't hold up every one after it) until the message changes (edit, swipe).
 const failedAt = new Map();
 const failKey = (i) => `${getContext().getCurrentChatId?.() || ''}#${i}`;
-function hasFailed(chat, i) { const f = failedAt.get(failKey(i)); return !!f && f === fingerprint(chat[i]); }
+// 0.15.1: fingerprint() returns a new object each time, so its parts are compared (=== never matched, and a failed
+// message was asked again on every tick).
+function hasFailed(chat, i) {
+    const f = failedAt.get(failKey(i));
+    if (!f) return false;
+    const now = fingerprint(chat[i]);
+    return f.swipe === now.swipe && f.hash === now.hash;
+}
 export const autoStatus = () => ({ ...status, running: busyMeta ? { ...busyMeta } : null, generating });
 
 const mode = () => (MODES.includes(settings()?.auto) ? settings().auto : 'off');

@@ -12,6 +12,9 @@ export const SCRIBE_PRESET_VERSION = 2;
 /** 0.10.7: the Elapsed wording before it counted what gets done (meals) and several messages at once */
 export const OLD_ELAPSED_PROMPT = 'Estimate the in-story time that passed in the latest message, as a short phrase. One message usually covers 1–5 minutes, even a long one full of talk, looks and thoughts: conversation happens in real time. Use 10 minutes or more only when the text shows something that takes that long from start to finish (a meal, a drive, a shower, a task) or says time passed ("an hour later", "by morning"); then use what the text says. Always give a number with units ("2 minutes", "about 40 minutes"), never vague words like "several", "a few" or "some".';
 /** 0.11.4: "past midnight, move the date" was true of every message after midnight, so the model kept adding days */
+// 0.13.2: named NPCs stay on the list
+export const OLD_NPC = 'Add named NPCs who are in the scene; an NPC who leaves is removed.';
+export const NEW_NPC = 'Add named NPCs who are in the scene. A named NPC who leaves, or whom the scene leaves behind, stays in the list with Here false and a Where; only unnamed passers-by are removed.';
 // 0.13.1: another spot in the same room is still Here (the receiving line in the Great Hall)
 export const OLD_HERE = 'including across the room or busy with someone else. It becomes false only when the text shows them leaving;';
 export const NEW_HERE = 'including across the room or busy with someone else. Moving to another spot in that space (the bar, the stage, a receiving line, the far end) is still Here: the spot goes in what they are doing. It becomes false only when the text shows them leaving that space;';
@@ -84,7 +87,7 @@ const RULES = {
     ...PEOPLE_RULES,
     // 0.7.2: someone heard or glimpsed from elsewhere isn't Here (Chapter 2 #48: Thor's voice through the closed door)
     here: `${PEOPLE_RULES.here} Someone only heard through a wall or a closed door, or seen through a window from another room, is not Here.`,
-    people: 'One entry per person the story is tracking. Start from the previous list and keep every main and supporting character in it, in the same order, whether they are in the scene or not. Add a main or supporting character from the Cast section, or someone under "Also track", only once the text shows them or says where they are; never add someone just to say their place is unknown. Add named NPCs who are in the scene; an NPC who leaves is removed. Never list a person twice. Use the names as in the previous list and the Cast section; leave out unnamed background figures (guards, servants, crowds).',
+    people: 'One entry per person the story is tracking. Start from the previous list and keep every main and supporting character in it, in the same order, whether they are in the scene or not. Add a main or supporting character from the Cast section, or someone under "Also track", only once the text shows them or says where they are; never add someone just to say their place is unknown. Add named NPCs who are in the scene. A named NPC who leaves, or whom the scene leaves behind, stays in the list with Here false and a Where; only unnamed passers-by are removed. Never list a person twice. Use the names as in the previous list and the Cast section; leave out unnamed background figures (guards, servants, crowds).',
 };
 
 const EXAMPLES = [
@@ -106,7 +109,7 @@ const EXAMPLES = [
         Weather: 'Overcast, mild',
         People: [
             { Name: 'Emma', Here: true, Grooming: 'SAME', Outfit: 'SAME', Posture: 'Leaning on the table, answering Sophia', Health: '', Thoughts: 'Legal already? Someone talked.' },
-            { Name: 'James', Here: false, Where: 'Left Conference Room B, destination unknown' },
+            { Name: 'James', Here: false, Where: 'Heading to the parking garage', Exit: 'James closed his laptop and slipped out past her into the corridor.' },
             { Name: 'Sophia', Here: true, Outfit: 'Black trouser suit, cream shell top; Low black heels; Reading glasses on a chain', Posture: 'In the doorway, folder held to her chest', Health: '', Thoughts: 'Better she hears it from me.' },
         ],
     },

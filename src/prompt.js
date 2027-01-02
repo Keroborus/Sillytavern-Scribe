@@ -7,6 +7,7 @@
 //   user      - the latest message, the field rules and the checks
 
 import { renderPeople, rulesPeople, exampleCount, exampleState, castBlock, emptyState, TIERS } from './model.js';
+import { renderList, rulesList, listPrompt, toList } from './presentlist.js';
 
 function fill(template, vars) {
     let out = String(template ?? '');
@@ -31,7 +32,8 @@ export function adaptPrompt(text, cfg) {
         .replace(new RegExp(`\\b${away}\\b`, 'g'), 'Where');
 }
 
-export function examplesBlock(cfg) {
+export function examplesBlock(cfg, list = false) {
+    const json = (v) => JSON.stringify(list ? toList(v) : v, null, 2);
     const own = Array.isArray(cfg.examplesPeople) ? cfg.examplesPeople.filter((x) => x && typeof x === 'object') : [];
     // 0.7.0: whole example trackers written in the people layout (the field editor's Examples tab)
     if (own.length) return own.slice(0, 3).map((ex) => `<START>\n<tracker>\n${json(ex)}\n</tracker>\n<END>`).join('\n');
@@ -60,11 +62,13 @@ function namesJoined(names) {
  * @param {{worldInfo?: string, lastKnown?: string, locks?: string, reminders?: string[]}} [a.extra]
  * @returns {{role: string, content: string}[]}
  */
-export function buildMessages({ settings, prev, latest, recent, descriptions, summary, charNames, cfg: shownCfg, extra = {} }) {
+export function buildMessages({ settings, prev, latest, recent, descriptions, summary, charNames, cfg: shownCfg, extra = {}, list = false }) {
     const cfg = shownCfg || settings.fields;
-    const p = settings.prompts;
-    const skeleton = json(renderPeople(emptyState(), cfg, { skeleton: true }));
-    const fieldRules = rulesPeople(cfg);
+    // 0.15.0: `list` = the simple presence question (presentlist.js), for the test
+    const p = list ? { ...settings.prompts, system: listPrompt(settings.prompts.system), request: listPrompt(settings.prompts.request) } : settings.prompts;
+    const render = list ? renderList : renderPeople;
+    const skeleton = json(render(emptyState(), cfg, { skeleton: true }));
+    const fieldRules = list ? rulesList(cfg) : rulesPeople(cfg, { exit: settings.presenceGuard !== false && settings.exitProof !== false });
 
     const system = tidy(adaptPrompt(fill(p.system, { defaultTracker: skeleton, trackerFormat: 'JSON', charNames: namesJoined(charNames || []) }), cfg));
 
@@ -75,7 +79,7 @@ export function buildMessages({ settings, prev, latest, recent, descriptions, su
     const recentMessages = (recent || []).map((m) => fill(p.recentMessage, { char: m.name, message: m.text, tracker: '' })).join('\n');
     let context = tidy(fill(p.context, {
         characterDescriptions,
-        trackerExamples: examplesBlock(cfg),
+        trackerExamples: examplesBlock(cfg, list),
         recentMessages,
         trackerFormat: 'JSON',
         worldInfo: extra.worldInfo || '',
@@ -98,7 +102,7 @@ export function buildMessages({ settings, prev, latest, recent, descriptions, su
     context = tidy(context);
 
     const hasPrev = prev && (Object.keys(prev.scene || {}).length || Object.keys(prev.people || {}).length);
-    const assistant = `<tracker>\n${hasPrev ? json(renderPeople(prev, cfg)) : skeleton}\n</tracker>`;
+    const assistant = `<tracker>\n${hasPrev ? json(render(prev, cfg)) : skeleton}\n</tracker>`;
 
     // 0.10.6: `full` holds your message and the reply together, when one tracker covers both
     const latestMessage = latest ? (latest.full || `${latest.name}: ${latest.text}`) : '';

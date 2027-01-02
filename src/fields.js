@@ -22,7 +22,7 @@ export const BUILTIN_PERSON = ['grooming', 'outfit', 'posture', 'health', 'thoug
 /** Fields that can't be removed: the checks are built on them. */
 export const REQUIRED = { scene: ['time', 'place'], person: [] };
 export const PRESET_KEYS = ['fields', 'prompts', 'sameFields', 'freshFields', 'storyHidden'];
-const RESERVED = new Set(['tier', 'here', 'where', 'name', 'people', '_extra']);
+const RESERVED = new Set(['tier', 'here', 'where', 'name', 'people', 'exit', '_extra']);
 
 export const isBuiltin = (key, where) => (where === 'scene' ? BUILTIN_SCENE : BUILTIN_PERSON).includes(key);
 

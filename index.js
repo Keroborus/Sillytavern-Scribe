@@ -6,9 +6,9 @@ import { getContext } from '../../../extensions.js';
 import * as M from './src/model.js';
 import { fromTrackerEnhanced, withDefaults } from './src/migrate.js';
 import { presetOf } from './src/fields.js';
-import { scribePreset, SCRIBE_PRESET, SCRIBE_PRESET_VERSION, OLD_ELAPSED_PROMPT, NEW_ELAPSED_PROMPT, OLD_MIDNIGHT, NEW_MIDNIGHT, OLD_TIME_CHECK, NEW_TIME_CHECK, OLD_HERE, NEW_HERE } from './src/scribe-preset.js';
+import { scribePreset, SCRIBE_PRESET, SCRIBE_PRESET_VERSION, OLD_ELAPSED_PROMPT, NEW_ELAPSED_PROMPT, OLD_MIDNIGHT, NEW_MIDNIGHT, OLD_TIME_CHECK, NEW_TIME_CHECK, OLD_HERE, NEW_HERE, OLD_NPC, NEW_NPC } from './src/scribe-preset.js';
 import { openFieldEditor } from './src/fieldeditor.js';
-import { MODULE, settings, stateAt, stateBefore, makeState, saveState, lastIndex, compare, requestInputs, historyBefore, readCast, log, warn } from './src/st.js';
+import { MODULE, settings, stateAt, stateBefore, makeState, saveState, lastIndex, compare, comparePresence, requestInputs, historyBefore, readCast, log, warn } from './src/st.js';
 import { DEFAULTS } from './src/migrate.js';
 import { setStory, registerTool, onPromptReady } from './src/inject.js';
 import { storyPayload } from './src/story.js';
@@ -21,7 +21,7 @@ import { bulkPlan, bulkApply, bulkUndo, canUndo, undoText, fieldChoices, peopleI
 
 const TS_KEY = 'third-party/SillyTavern-TrackerStyles';
 
-const VERSION = '0.13.1';
+const VERSION = '0.15.0';
 
 /** Settings keys added in stage 2: copied from Tracker Enhanced's switches once, when upgrading. */
 const STAGE3_KEYS = ['target', 'maxCatchUp', 'deferSwipes'];
@@ -97,6 +97,38 @@ function initSettings() {
                 }
                 if (untouched) s10.scribePresetSig = JSON.stringify(s10.presets.Scribe);
                 if (n) log(`Here rule updated in ${n} place(s)`);
+            }
+            // 0.13.2 (settings 12): the People rule keeps named NPCs who leave
+            if ((old.version || 1) < 12) {
+                const untouched = s10.scribePresetSig && s10.presets?.Scribe && JSON.stringify(s10.presets.Scribe) === s10.scribePresetSig;
+                let n = 0;
+                for (const o of [s10, ...Object.values(s10.presets || {})]) {
+                    const rules = o?.fields?.presence?.people;
+                    if (String(rules?.people || '').includes(OLD_NPC)) { rules.people = rules.people.replace(OLD_NPC, NEW_NPC); n++; }
+                }
+                if (untouched) s10.scribePresetSig = JSON.stringify(s10.presets.Scribe);
+                if (n) log(`People rule updated in ${n} place(s)`);
+            }
+            // 0.13.4 (settings 13): the worked example no longer teaches "destination unknown"; people away stay longer
+            if ((old.version || 1) < 13) {
+                const untouched = s10.scribePresetSig && s10.presets?.Scribe && JSON.stringify(s10.presets.Scribe) === s10.scribePresetSig;
+                let n = 0;
+                for (const o of [s10, ...Object.values(s10.presets || {})]) for (const ex of o?.fields?.examplesPeople || []) for (const p of ex?.People || []) {
+                    if (p.Where === 'Left Conference Room B, destination unknown') { p.Where = 'Heading to the parking garage'; n++; }
+                }
+                if (untouched) s10.scribePresetSig = JSON.stringify(s10.presets.Scribe);
+                if (Number(s10.offscreenAge) === 20) s10.offscreenAge = 60;
+                if (n) log(`example updated in ${n} place(s)`);
+            }
+            // 0.14.0 (settings 14): the worked example shows an Exit line
+            if ((old.version || 1) < 14) {
+                const untouched = s10.scribePresetSig && s10.presets?.Scribe && JSON.stringify(s10.presets.Scribe) === s10.scribePresetSig;
+                let n = 0;
+                for (const o of [s10, ...Object.values(s10.presets || {})]) for (const ex of o?.fields?.examplesPeople || []) for (const p of ex?.People || []) {
+                    if (p.Name === 'James' && p.Where === 'Heading to the parking garage' && !p.Exit) { p.Exit = 'James closed his laptop and slipped out past her into the corridor.'; n++; }
+                }
+                if (untouched) s10.scribePresetSig = JSON.stringify(s10.presets.Scribe);
+                if (n) log(`Exit line added to the example in ${n} place(s)`);
             }
             all[MODULE].version = DEFAULTS.version;
             log(`settings upgraded to version ${DEFAULTS.version}`);
@@ -279,6 +311,33 @@ async function cmdCompare(args) {
     }
 }
 
+// 0.15.0: the test of the simple presence question
+let stopPresence = false;
+async function cmdPresence(args) {
+    if (comparing) { toastr.warning('A comparison is already running.', 'Scribe'); return ''; }
+    const num = (v) => (v !== undefined && v !== null && String(v).trim() !== '' ? Number(v) : NaN);
+    const from = num(args.from), end = num(args.to), to = Number.isInteger(end) ? end : lastIndex();
+    if (!Number.isInteger(from) || from < 1 || to < from) { toastr.warning('Fill in the first and last message, for example 5 and 36.', 'Scribe'); return ''; }
+    if (to - from + 1 > 60) { toastr.warning('At most 60 messages at a time.', 'Scribe'); return ''; }
+    comparing = true; stopPresence = false;
+    const t = toastr.info(`Testing messages #${from}–#${to}… Don't send messages or change chats until it's done.`, 'Scribe: presence test', { timeOut: 0, extendedTimeOut: 0, tapToDismiss: false });
+    try {
+        const { path, report, differ } = await Auto.pauseWhile(() => comparePresence({ from, to, stopped: () => stopPresence,
+            onProgress: (n, total, i, way) => { $(t).find('.toast-message').text(`Request ${n} of ${total}: message #${i}, ${way}`); },
+        }));
+        const fails = report.samples.flatMap((x) => Object.values(x.runs)).filter((r) => !r.state).length;
+        toastr.success(`${report.ended === 'done' ? '' : `Ended early (${report.ended}). `}${report.samples.length} messages; the two lists differ on ${differ}${fails ? `; ${fails} failed` : ''}. Saved to ${path}. Tell Claude it's there.`, 'Scribe: presence test', { timeOut: 0, extendedTimeOut: 0 });
+        return path;
+    } catch (e) {
+        toastr.error(e?.message || String(e), 'Scribe: presence test');
+        warn('presence test failed', e);
+        return '';
+    } finally {
+        comparing = false;
+        toastr.clear(t, { force: true });
+    }
+}
+
 function registerCommands() {
     const { SlashCommandParser, SlashCommand, SlashCommandNamedArgument, ARGUMENT_TYPE } = getContext();
     const at = SlashCommandNamedArgument.fromProps({ name: 'at', description: 'message number (default: the last one)', typeList: [ARGUMENT_TYPE.NUMBER] });
@@ -330,6 +389,14 @@ function registerCommands() {
     SlashCommandParser.addCommandObject(SlashCommand.fromProps({
         name: 'scribe-story', callback: cmdStory, namedArgumentList: [at],
         helpString: 'Scribe: shows what the story model would get after a message (Thoughts left out, last known entries added).',
+    }));
+    SlashCommandParser.addCommandObject(SlashCommand.fromProps({
+        name: 'scribe-presence', callback: cmdPresence, returns: 'the saved file\'s path',
+        namedArgumentList: [
+            SlashCommandNamedArgument.fromProps({ name: 'from', description: 'first message', typeList: [ARGUMENT_TYPE.NUMBER], isRequired: true }),
+            SlashCommandNamedArgument.fromProps({ name: 'to', description: 'last message (default: the latest)', typeList: [ARGUMENT_TYPE.NUMBER] }),
+        ],
+        helpString: 'Scribe: tests the simple "who is here" list against the way in use, on the same messages. Nothing in the chat changes.',
     }));
     SlashCommandParser.addCommandObject(SlashCommand.fromProps({
         name: 'scribe-compare', callback: cmdCompare, returns: 'the saved file\'s path',
@@ -390,8 +457,9 @@ const GROUPS = [
 ];
 const CHECKS = [
     ['presenceGuard', 'Keep who\'s in the scene sensible', 'Brings back people the model dropped by mistake, and sends people who weren\'t named back off-screen.'],
+    ['exitProof', 'Leaving needs a line from the story', 'The model has to quote the sentence where someone leaves. If it isn\'t in the story, they stay in the scene; if it is, they\'re out.'],
     ['handHolds', 'Keep my presence edits', 'When you take someone out, remove them or bring them in by hand, the next trackers keep it that way unless the story names them.'],
-    ['offscreenListedOnly', 'Off-screen list: only your cast', 'Keeps the people in your Author\'s Note lists and Also track; passers-by drop off when they leave.'],
+    ['offscreenListedOnly', 'Off-screen list: no passers-by', 'Keeps your cast and anyone with a name who was in the scene. Waiters, guards and the like drop off when they leave.'],
     ['nameAliases', 'Match nicknames and full names', '"Bucky" is "Bucky Barnes", "Rogers" is "Steve". Uses the name lorebook below.'],
     ['lastKnown', 'Remember people who come back', 'Their clothes and state from the last time they were here.'],
     ['timeChecks', 'Check the time', 'The time is the one before plus the time passed. A time skip or a clock in the story wins.'],
@@ -462,7 +530,10 @@ function groupBody(key) {
         <div class="scr-p-row scr-p-actions">${pBtn('comparePresets', 'fa-scale-balanced', 'Compare presets')}</div>`)}`;
     if (key === 'checks') return `
         ${pNote('Each one runs on every tracker. Its notes show in the editor and on the message block.')}
-        ${CHECKS.map(([k, label, help]) => (CHECK_HEADS[k] ? pSub(CHECK_HEADS[k]) : '') + pCheck(k, label, help) + (k === 'timeChecks' ? pRow('Time zones for places', `<textarea class="text_pole scr-p-text" rows="3" data-scribe="placeZones" placeholder="Asgard = CET&#10;New York = EST">${esc(s.placeZones ?? '')}</textarea>`, 'One per line. While the scene is in a place listed here, its time is kept in that zone, and the clock is converted on arrival and departure. Real places only need a line if the model gets them wrong.') : '') + (k === 'offscreenListedOnly' ? pRow('Supporting cast leaves the list after', pNum('offscreenAge', 0, 999, Number(s.offscreenAge ?? 20)), 'Trackers away from the scene (and not named lately). Main characters and Also track always stay. 0: never.') : '') + (k === 'nameAliases' ? pRow('Name lorebook', `<input class="text_pole scr-p-text" data-scribe="nameBook" value="${esc(s.nameBook ?? '')}">`, 'A lorebook of names and nicknames, one entry per person.') : '')).join('')}`;
+        ${CHECKS.map(([k, label, help]) => (CHECK_HEADS[k] ? pSub(CHECK_HEADS[k]) : '') + pCheck(k, label, help) + (k === 'timeChecks' ? pRow('Time zones for places', `<textarea class="text_pole scr-p-text" rows="3" data-scribe="placeZones" placeholder="Asgard = CET&#10;New York = EST">${esc(s.placeZones ?? '')}</textarea>`, 'One per line. While the scene is in a place listed here, its time is kept in that zone, and the clock is converted on arrival and departure. Real places only need a line if the model gets them wrong.') : '') + (k === 'offscreenListedOnly' ? pRow('Others leave the off-screen list after', pNum('offscreenAge', 0, 999, Number(s.offscreenAge ?? 60)), 'Trackers away from the scene (and not named lately). Main characters and Also track always stay. 0: never.') : '') + (k === 'nameAliases' ? pRow('Name lorebook', `<input class="text_pole scr-p-text" data-scribe="nameBook" value="${esc(s.nameBook ?? '')}">`, 'A lorebook of names and nicknames, one entry per person.') : '')).join('')}
+        ${pMore('Test: ask only who is here', `${pNote('Makes trackers for the same messages twice: the way in use, and with the old, simple question ("list all characters currently present"), where Scribe fills in the off-screen list itself. The results go to a file for Claude to check against the story. Nothing in the chat changes. Two requests per message.')}
+        ${pRow('Messages', range('scribe_pres').replace('last 6', 'first').replace('placeholder=""', 'placeholder="last"'))}
+        <div class="scr-p-row scr-p-actions">${pBtn('presenceTest', 'fa-flask', 'Run the test')}${pBtn('presenceStop', 'fa-stop', 'Stop')}</div>`)}`;
     if (key === 'story') return `
         ${pCheck('injectStory', 'Send the scene to the story model', 'Who\'s there, where, when, and what they\'re wearing. Without it, the story model only has the chat.')}
         ${pRow('Sent as', pSel('data-scribe-bool="toolInjection"', [['1', 'Tool result (recommended)'], ['0', 'Text block']], s.toolInjection ? '1' : '0'),
@@ -885,6 +956,8 @@ function bindPanel() {
             const f = document.getElementById('scribe_cmp_from')?.value, t = document.getElementById('scribe_cmp_to')?.value;
             cmdCompare({ a: settings().preset, b, from: f, to: t || (f !== '' && f != null ? f : undefined) });
         }
+        if (act === 'presenceTest') cmdPresence({ from: document.getElementById('scribe_pres_from')?.value, to: document.getElementById('scribe_pres_to')?.value });
+        if (act === 'presenceStop' && comparing) { stopPresence = true; toastr.info('Stopping after the tracker being made; what\'s done is saved.', 'Scribe'); }
         if (act === 'compareProfiles') {
             const pb = document.getElementById('scribe_cmpp_b')?.value;
             if (!pb) { toastr.info('Make a second connection profile first.', 'Scribe'); return; }

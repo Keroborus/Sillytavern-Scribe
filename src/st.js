@@ -6,6 +6,7 @@ import * as M from './model.js';
 import { buildMessages } from './prompt.js';
 import { parseLenient, extractBody } from './json.js';
 import { bookGroups, shortNames, learnAliases, mentionChecker } from './names.js';
+import { parseList } from './presentlist.js';
 import { promptCfg, reminders, buildLastKnown, formatLastKnown, getLocks, formatLocks, designAsk, mergeDesigned, parsePlaceZones } from './checks.js';
 import { parseStamp, zoneOf } from './time.js';
 import { finishState } from './pipeline.js';
@@ -253,13 +254,14 @@ function descriptions(ctx) {
 }
 
 /** Every piece the request needs for message i. */
-export async function requestInputs(i) {
+export async function requestInputs(i, { chain = null, list = false } = {}) {
     const ctx = getContext();
     const s = settings();
     await refreshNameBook();
-    const { state: prev, at: prevAt } = stateBefore(i);
+    // 0.15.0: `chain` = a test's own earlier states, instead of the saved ones
+    const { state: prev, at: prevAt } = chain ? { state: chain.prev, at: -1 } : stateBefore(i);
     const cast = readCast();
-    const history = prevAt >= 0 ? historyBefore(prevAt) : [];
+    const history = chain ? chain.history : prevAt >= 0 ? historyBefore(prevAt) : [];
     const sameKeys = new Set(s.sameValues === false ? [] : s.sameFields || []);
     const freshKeys = new Set(s.freshFields || []);
     const shownCfg = promptCfg(s.fields, { sameKeys, freshKeys, sameRule: s.prompts?.sameRule, freshRule: s.prompts?.freshRule });
@@ -269,7 +271,7 @@ export async function requestInputs(i) {
         lastKnown: s.lastKnown === false ? '' : formatLastKnown(buildLastKnown(prev, history, s.fields, cast), s.fields),
         locks: formatLocks(locks, s.fields),
         zones: zonesNote(s.placeZones, prev),
-        reminders: reminders(s, s.fields),
+        reminders: reminders(s, s.fields, { list }),
     };
     const summary = M.castSummary(cast, prev);
     // 0.10.6: with replies only (or yours only), the messages since the last tracker are all new: your message
@@ -288,7 +290,7 @@ export async function requestInputs(i) {
             + span.map((j) => `${speaker(ctx.chat[j], ctx)}: ${strip(ctx.chat[j]?.mes)}`).join('\n\n');
     }
     const charNames = [ctx.name1, ctx.characters[ctx.characterId]?.name].filter(Boolean);
-    const messages = buildMessages({ settings: s, prev, latest, recent, descriptions: descriptions(ctx), summary, charNames, cfg: shownCfg, extra });
+    const messages = buildMessages({ settings: s, prev, latest, recent, descriptions: descriptions(ctx), summary, charNames, cfg: shownCfg, extra, list });
     return { messages, prev, prevAt, cast, history, locks };
 }
 
@@ -346,11 +348,11 @@ export async function send(messages, { signal } = {}) {
  * Asks the model for the state after message i, reads the reply and runs every check (pipeline.js).
  * @returns {Promise<{state: object|null, notes: string[], fixes: object[], raw: string, parsed: object|null, repaired: boolean, salvaged: boolean, error: string, ms: number, promptChars: number, format: string}>}
  */
-export async function makeState(i, { signal, checks = true } = {}) {
+export async function makeState(i, { signal, checks = true, chain = null, list = false } = {}) {
     const s = settings();
     const ctx = getContext();
     const t0 = Date.now();
-    const { messages, prev, cast, history, locks } = await requestInputs(i);
+    const { messages, prev, cast, history, locks } = await requestInputs(i, { chain, list });
     const out = { state: null, notes: [], fixes: [], raw: '', parsed: null, repaired: false, salvaged: false, error: '', ms: 0, promptChars: messages.reduce((n, m) => n + m.content.length, 0) };
     try {
         out.raw = await send(messages, { signal });
@@ -360,7 +362,7 @@ export async function makeState(i, { signal, checks = true } = {}) {
         out.repaired = repaired;
         out.salvaged = salvaged;
         out.parsed = value;
-        const reading = M.parsePeople(value, s.fields);
+        const reading = list ? parseList(value, s.fields) : M.parsePeople(value, s.fields);
         if (!checks) {
             const merged = M.mergeState(prev, reading, s.fields, cast);
             out.state = merged.state;
@@ -368,7 +370,7 @@ export async function makeState(i, { signal, checks = true } = {}) {
         } else {
             const aliases = readAliases();
             const done = finishState({
-                prev, parsed: reading, cfg: s.fields, cast, settings: s, history,
+                list, prev, parsed: reading, cfg: s.fields, cast, settings: s, history,
                 // 0.10.6: with replies only, your message counts as part of the new text (names, departures)
                 latestText: stretchText(i),
                 stretchText: stretchText(i),
@@ -377,15 +379,16 @@ export async function makeState(i, { signal, checks = true } = {}) {
                 mentionedNow: mentionsUpTo(i, 1, aliases),
                 aliases, locks,
                 looks: ctx.chatMetadata?.scribe_looks,
-                hands: handsBefore(i),
+                hands: chain ? [] : handsBefore(i),
                 knownWords: storyWords(i),
+                storyText: ctx.chat.slice(0, i + 1).filter((m) => m && !m.is_system).map((m) => m.mes || '').join('\n'),
             });
             out.state = done.state;
             out.notes = done.notes;
             out.fixes = done.fixes;
             if (salvaged) out.fixes.unshift({ kind: 'json', text: 'the reply was cut off; kept what came before it, the rest from the previous state' });
             else if (repaired) out.notes.push('JSON slips repaired');
-            await designVagueOutfits(out, done.vague, signal, strip(ctx.chat[i]?.mes).slice(-3000));
+            if (!chain) await designVagueOutfits(out, done.vague, signal, strip(ctx.chat[i]?.mes).slice(-3000));
         }
     } catch (e) {
         if (signal?.aborted) throw e;
@@ -481,6 +484,47 @@ export async function withProfile(name, fn) {
     const keep = s.profile;
     s.profile = name;
     try { return await fn(); } finally { s.profile = keep; }
+}
+
+export const PRESENCE_WAYS = ['As now', 'Simple list'];
+/**
+ * 0.15.0: the two ways of asking who is here, on the same messages. Each builds on its own trackers, both starting
+ * from the saved one before `from`; nothing is saved in the chat. Results go to user/files/scribe-presence-<date>.json.
+ */
+export async function comparePresence({ from, to, onProgress, stopped = () => false }) {
+    const ctx = getContext();
+    const chat = ctx.chat, chatId = ctx.getCurrentChatId();
+    const picks = [];
+    for (let i = Math.max(1, from); i <= Math.min(to, chat.length - 1); i++) if (!chat[i].is_system) picks.push(i);
+    const { state: start, at } = picks.length ? stateBefore(picks[0]) : {};
+    if (!start) throw new Error('There is no tracker before the first message. Start one message after a message that has one.');
+    const history = historyBefore(at);
+    const chains = Object.fromEntries(PRESENCE_WAYS.map((w) => [w, { prev: JSON.parse(JSON.stringify(start)), history: [...history] }]));
+    const report = {
+        by: 'presence', version: 1, chat: chatId, made: new Date().toISOString(), profile: settings().profile, model: profileByName(settings().profile)?.model || '',
+        preset: settings().preset, target: settings().target, compared: PRESENCE_WAYS, cast: readCast(), startAt: at, start, samples: [], ended: 'done',
+    };
+    const here = (st) => Object.entries(st?.people || {}).filter(([, p]) => p.here).map(([n]) => n);
+    let done = 0;
+    run: for (const i of picks) {
+        const sample = { mesId: i, name: chat[i].name, user: !!chat[i].is_user, text: strip(chat[i].mes), runs: {} };
+        for (const way of PRESENCE_WAYS) {
+            if (stopped()) { report.ended = 'stopped'; break run; }
+            if (getContext().getCurrentChatId() !== chatId) { report.ended = 'the chat was changed'; break run; }
+            onProgress?.(++done, picks.length * PRESENCE_WAYS.length, i, way);
+            const c = chains[way], ask = () => makeState(i, { chain: c, list: way === 'Simple list' });
+            let r = await ask();
+            if (!r.state) { const first = r.error; r = await ask(); r.retried = first; }
+            r.here = here(r.state || c.prev);
+            sample.runs[way] = r;
+            if (r.state) chains[way] = { prev: r.state, history: [c.prev, ...c.history].slice(0, 200) };
+        }
+        report.samples.push(sample);
+    }
+    const stamp = new Date().toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15);
+    const path = await uploadJson(`scribe-presence-${stamp}.json`, report);
+    const differ = report.samples.filter((x) => { const [a, b] = PRESENCE_WAYS.map((w) => [...(x.runs[w]?.here || [])].sort().join('|')); return a !== b; }).length;
+    return { path, report, differ };
 }
 
 /**

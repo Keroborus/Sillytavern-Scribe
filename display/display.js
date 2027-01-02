@@ -995,7 +995,7 @@ function renderBanner() {
     const prevIdx = bnLastTracked(viewIdx - 1);
     const tracker = trackerOf(chat[viewIdx]);
     const prev = prevIdx >= 0 ? trackerOf(chat[prevIdx]) : null;
-    const sig = JSON.stringify([idx, viewIdx, tracker, prev, lkList(), bnMainCast(), s.bannerNpcs, s.bannerMarks, s.bannerMsgs, s.bannerLook, mode, s.dockSide, s.dockWidth, s.dockOver, s.timelineCount, tiles, s.dockLook, dkTab(), String(dkSel), dkNpcSel, s.colWidth, s.colCast, s.colDetails, s.colSize, colEdit && colEdit.field, colSetup, colRosterMore, colAwayOpen, JSON.stringify(colNoteDraft), chat.length, ptPick, scOpen, JSON.stringify(s.scColors || {}), s.scWxIcons, s.weatherMotion, s.ptTime, s.ptAfterPick, s.ptWidth, chat[chat.length - 1]?.is_user, chat[chat.length - 1]?.name, styled ? bnHash(srcRoot.innerHTML) : '', lwSig(), msBook()?.sig || '']);
+    const sig = JSON.stringify([idx, viewIdx, tracker, prev, lkList(), bnMainCast(), s.bannerNpcs, s.bannerMarks, s.bannerMsgs, s.bannerLook, mode, s.dockSide, s.dockWidth, s.dockOver, s.timelineCount, tiles, s.dockLook, dkTab(), String(dkSel), dkNpcSel, s.colWidth, s.colCast, s.colDetails, s.colSize, colEdit && colEdit.field, colSetup, colRosterMore, colAwayOpen, JSON.stringify(colNoteDraft), chat.length, ptPick, JSON.stringify(s.scOpen || []), scNpcOpen, JSON.stringify(s.scColors || {}), s.scWxIcons, s.weatherMotion, s.ptTime, s.ptAfterPick, s.ptWidth, chat[chat.length - 1]?.is_user, chat[chat.length - 1]?.name, styled ? bnHash(srcRoot.innerHTML) : '', lwSig(), msBook()?.sig || '']);
 
     bnStrips(s, idx);
     let bar = document.getElementById('tks-banner');
@@ -1996,37 +1996,6 @@ function chrRel(when, nowText) {
     const a = msAgo(Math.abs(d));
     return d > 0 ? { text: `in ${a.replace(/ ago$/, '')}`, late: false } : { text: a, late: true };
 }
-/** The Scene tab's "Coming up": open threads, soonest due first, overdue in orange. */
-function chrComingUp(nowText) {
-    const st = chrState();
-    if (!st) return '';
-    // 1.19: Chronicle works out the due times (time zones included); this only shows them
-    let cu = null;
-    try { cu = typeof globalThis.Chronicle?.comingUp === 'function' ? globalThis.Chronicle.comingUp({ now: nowText || '', max: 4 }) : null; } catch (e) { console.warn('[Tracker Styles] Chronicle threads:', e); }
-    if (cu) {
-        if (!cu.total) return '';
-        const more = cu.total - cu.rows.length;
-        const rows = cu.rows.map(t => {
-            const due = t.due ? `<span class="tks-chr-due${t.late ? ' is-late' : ''}">${t.late ? 'was due' : 'due'} ${esc(t.due)}${t.rel ? ` · ${esc(t.rel)}` : ''}</span>` : '';
-            return `<li class="tks-chr-thread${t.late ? ' is-late' : ''}" title="${esc(t.text)}"><span class="tks-chr-title">${esc(t.title || t.text.slice(0, 60))}</span>${due}</li>`;
-        }).join('');
-        return `<section class="tks-dkc-sec tks-chr-coming" aria-label="Coming up"><h4 class="tks-dk-h">Coming up · ${cu.total}</h4><ul class="tks-chr-threads" role="list">${rows}</ul>
-        <button type="button" class="tks-bn-btn tks-ms-more" data-bn="chronicle-threads"><i class="fa-solid fa-route" aria-hidden="true"></i><span>${more ? `${more} more · ` : ''}Open threads in Chronicle</span></button></section>`;
-    }
-    const open = (st.threads || []).filter(t => t.status === 'open');
-    if (!open.length) return '';
-    const nw = dkWhen(nowText || '');
-    const at = t => (t.due ? msStamp(dkWhen(t.due), nw.year) : null);
-    const sorted = open.map((t, i) => ({ t, i, a: at(t) })).sort((x, y) => (x.a ?? Infinity) - (y.a ?? Infinity) || x.i - y.i).map(x => x.t);
-    const max = 4, shown = sorted.slice(0, max), more = sorted.length - shown.length;
-    const rows = shown.map(t => {
-        const r = t.due ? chrRel(t.due, nowText) : { text: '', late: false };
-        const due = t.due ? `<span class="tks-chr-due${r.late ? ' is-late' : ''}">${r.late ? 'was due' : 'due'} ${esc(t.due)}${r.text ? ` · ${esc(r.text)}` : ''}</span>` : '';
-        return `<li class="tks-chr-thread${r.late ? ' is-late' : ''}" title="${esc(chrCur(t))}"><span class="tks-chr-title">${esc(t.title || chrCur(t).slice(0, 60))}</span>${due}</li>`;
-    }).join('');
-    return `<section class="tks-dkc-sec tks-chr-coming" aria-label="Coming up"><h4 class="tks-dk-h">Coming up · ${open.length}</h4><ul class="tks-chr-threads" role="list">${rows}</ul>
-        <button type="button" class="tks-bn-btn tks-ms-more" data-bn="chronicle-threads"><i class="fa-solid fa-route" aria-hidden="true"></i><span>${more ? `${more} more · ` : ''}Open threads in Chronicle</span></button></section>`;
-}
 function dkDetail(c, d, field, npc) {
     const marks = d.marks;
     const health = c.rows.filter(r => DK_HEALTH.test(r.key));
@@ -2106,8 +2075,6 @@ function dkSceneTab(m, s, d, mode) {
     if (d.place) out.push(`<div class="tks-dk-place" title="${esc(d.place.value)}"><i class="fa-solid fa-location-dot tks-dk-ico" aria-hidden="true"></i><span><small>Location</small>${esc(d.place.value)}</span>${d.dot(d.place.changed)}${d.place.field ? lkBtn([d.place.field], d.place.value, 'the location') : ''}</div>`);
     if (d.wx) out.push(`<div class="tks-dk-place" title="${esc(d.wx.value)}"><i class="fa-solid ${bnWeatherIcon(d.wx.value)} tks-dk-ico" aria-hidden="true"></i><span><small>Weather</small>${esc(d.wx.value)}</span>${d.dot(d.wx.changed)}${d.wx.field ? lkBtn([d.wx.field], d.wx.value, 'the weather') : ''}</div>`);
     for (const c of m.chips.filter(c => c.kind === 'other')) out.push(`<div class="tks-dk-place"><i class="fa-solid fa-circle-info tks-dk-ico" aria-hidden="true"></i><span><small>${esc(c.label)}</small>${esc(c.value)}</span>${d.dot(c.changed)}${c.field ? lkBtn([c.field], c.value, c.label.toLowerCase()) : ''}</div>`);
-    // 1.18: Chronicle's open threads, soonest due first
-    out.push(chrComingUp(d.time?.value || ''));
     // 1.16: what changed this turn (was its own tab), with the tracker corrections folded under it
     const nCh = d.marks ? m.changes.length : 0;
     out.push(`<section class="tks-dkc-sec tks-dkc-chsec" aria-label="Changes"><h4 class="tks-dk-h">Changes${nCh ? ` · ${nCh}` : ''}</h4>${dkChangesTab(m, d, dkFixesOf(Number(d.at)))}</section>`);
@@ -2506,9 +2473,16 @@ function colBind(bar) {
         else if (k === 'sc-colour-clear') { scSetColour(t.dataset.name, ''); redraw(); }
         else if (k === 'sc-open') {
             const name = t.dataset.name;
-            scOpen = scOpen === name ? null : name;
+            if (t.classList.contains('tks-sc-npc') || t.closest('.is-npc')) scNpcOpen = scNpcOpen === name ? null : name;
+            else scSetOpen([name], !scIsOpen(name));
             redraw();
             bar.querySelector(`[data-bn="sc-open"][data-name="${CSS.escape(name)}"]`)?.focus();
+        }
+        else if (k === 'sc-open-all') {
+            const open = t.getAttribute('aria-pressed') !== 'true';
+            scSetOpen(JSON.parse(t.dataset.names), open);
+            redraw();
+            bar.querySelector('[data-bn="sc-open-all"]')?.focus();
         }
         else if (k === 'pt-pick') {
             const name = t.dataset.name;
@@ -2852,10 +2826,19 @@ function ptRender(bar, m, s, d, at, latest) {
 // the place (a faded compass) and the weather (a faded drawing and a colour for its type); click any to
 // correct it. Then who's here as a short list: name, posture, the main cast's thoughts, and a health mark
 // (a heart when hurt, a droplet for tiredness and the like). Click a name to open their fields with locks.
-// NPCs share one line. Off-screen folds to a count; Coming up shows Chronicle's next thread.
+// NPCs share one line. Off-screen folds to a count. (0.13.3: Coming up is Chronicle's now.)
 const scLook = s => s.dockLook === 'scene';
 const pxCol = s => ptLook(s) || scLook(s);   // the columns sized in pixels, with no pull tab
-let scOpen = null;   // the person whose fields are open (one at a time)
+// 0.13.3: whose fields are open: any number of the main and supporting cast (remembered, by name), one NPC at a time
+const scKey = name => String(name || '').trim().toLowerCase();
+const scIsOpen = name => (settings().scOpen || []).includes(scKey(name));
+function scSetOpen(names, open) {
+    const s = settings(), keys = names.map(scKey);
+    const rest = (s.scOpen || []).filter(k => !keys.includes(k));
+    s.scOpen = open ? [...rest, ...keys].slice(-40) : rest;
+    ctx().saveSettingsDebounced();
+}
+let scNpcOpen = null;
 // 1.22.4: a dot colour you pick for someone (every chat, by name, like portrait picks)
 const scOwnColour = name => okColor(settings().scColors?.[String(name || '').trim().toLowerCase()]);
 function scSetColour(name, colour) {
@@ -2920,7 +2903,7 @@ const SC_WX = {
 const SC_COMPASS = '<svg class="tks-sc-art" viewBox="0 0 100 100" aria-hidden="true"><path d="M50 10a40 40 0 1 0 0.1 0 M50 20a30 30 0 1 0 0.1 0 M50 4v8 M50 88v8 M4 50h8 M88 50h8 M50 24L58 50L50 76L42 50Z"></path><path class="is-fill" d="M50 24L58 50H42Z"></path></svg>';
 // 1.23: Meteocons (Bas Milius, MIT; meteocons/ in this folder) for the weather tile. Inline, so they
 // animate and Monochrome takes the tile's colour; still when Weather → Motion asks for it.
-const SC_MC_BASE = '/scripts/extensions/third-party/SillyTavern-Scribe/display/meteocons/';
+const SC_MC_BASE = new URL('./meteocons/', import.meta.url).href; // next to this file, whatever Scribe's folder is called
 const SC_MC_STYLES = ['fill', 'flat', 'line', 'monochrome'];
 const SC_WX_ICONS = [['fill', 'Meteocons: fill'], ['flat', 'Meteocons: flat'], ['line', 'Meteocons: line'], ['monochrome', 'Meteocons: one colour (follows the tile)'], ['drawing', 'A simple faded drawing']];
 const scMcCache = new Map();
@@ -3029,7 +3012,7 @@ function scRibbon(d) {
 
 /** one person's row: name, marks, posture, (thought), and their fields when open */
 function scPerson(x, d, at, latest) {
-    const c = x.c, name = c.name, open = scOpen === name;
+    const c = x.c, name = c.name, open = x.npc ? scNpcOpen === name : scIsOpen(name);
     const health = c.rows.filter(r => DK_HEALTH.test(r.key) && r.v && !dkFineHealth(r.v));   // 1.23.6: asleep / fine → no mark
     const hurt = health.some(r => !dkMinorHealth(r.v)), minor = !hurt && health.length > 0;
     const thoughtRow = thMode(settings()) === 'off' ? null : c.rows.find(r => DK_THOUGHT.test(r.key) && r.v);
@@ -3064,29 +3047,6 @@ function scPerson(x, d, at, latest) {
         ${fields}</div>`;
 }
 
-/** Chronicle's soonest thread, in two lines */
-function scComingUp(nowText) {
-    if (!chrState()) return '';
-    let row = null, total = 0;
-    try {
-        const cu = typeof globalThis.Chronicle?.comingUp === 'function' ? globalThis.Chronicle.comingUp({ now: nowText || '', max: 1 }) : null;
-        if (cu) { total = cu.total || 0; const t = cu.rows?.[0]; if (t) row = { title: t.title || String(t.text || '').slice(0, 60), due: t.due, rel: t.rel, late: t.late }; }
-        else {
-            const open = (chrState().threads || []).filter(t => t.status === 'open');
-            total = open.length;
-            const nw = dkWhen(nowText || '');
-            const at = t => (t.due ? msStamp(dkWhen(t.due), nw.year) : null);
-            const t = open.map((t, i) => ({ t, i, a: at(t) })).sort((x, y) => (x.a ?? Infinity) - (y.a ?? Infinity) || x.i - y.i)[0]?.t;
-            if (t) { const r = t.due ? chrRel(t.due, nowText) : { text: '', late: false }; row = { title: t.title || chrCur(t).slice(0, 60), due: t.due, rel: r.text, late: r.late }; }
-        }
-    } catch (e) { console.warn('[Tracker Styles] Chronicle threads:', e); }
-    if (!row) return '';
-    const due = row.due ? `<span class="tks-sc-due${row.late ? ' is-late' : ''}">${row.late ? 'was due' : 'due'} ${esc(row.due)}${row.rel ? ` · ${esc(row.rel)}` : ''}</span>` : '';
-    return `<section class="tks-sc-sec tks-sc-coming" aria-label="Coming up"><div class="tks-sc-head"><h4 class="tks-sc-h">Coming up</h4>${total > 1 ? `<span class="tks-sc-n">${total}</span>` : ''}<span class="tks-bn-gap"></span>
-        <button type="button" class="tks-sc-link" data-bn="chronicle-threads">Chronicle</button></div>
-        <span class="tks-sc-thread">${esc(row.title)}</span>${due}</section>`;
-}
-
 function scRender(bar, m, s, d, at, latest) {
     const head = bar.querySelector('.tks-bn-head'), body = bar.querySelector('.tks-bn-body');
     const rail = bar.querySelector('.tks-col-castrail'), foot = bar.querySelector('.tks-col-foot'), pop = bar.querySelector('.tks-col-pop');
@@ -3095,8 +3055,7 @@ function scRender(bar, m, s, d, at, latest) {
     bar.classList.remove('has-castrail', 'tks-pt');
     bar.dataset.cast = '';
     rail.innerHTML = '';
-    const all = [...p.main, ...p.support, ...p.npc];
-    if (scOpen && !all.some(x => x.c.name === scOpen)) scOpen = null;
+    if (scNpcOpen && !p.npc.some(x => x.c.name === scNpcOpen)) scNpcOpen = null;
     head.innerHTML = `<div class="tks-col-bar">${dkHistory(at, latest)}<span class="tks-bn-gap"></span>
           <button type="button" class="tks-bn-btn" data-bn="edit" title="Edit or regenerate this tracker" aria-label="Edit tracker"><i class="fa-solid fa-pen" aria-hidden="true"></i></button>
           <button type="button" class="tks-bn-btn" data-bn="side" title="Move the column to the ${left ? 'right' : 'left'}" aria-label="Move the column to the ${left ? 'right' : 'left'}"><i class="fa-solid fa-arrow-right-arrow-left" aria-hidden="true"></i></button>
@@ -3116,12 +3075,15 @@ function scRender(bar, m, s, d, at, latest) {
     if (nNpc) {
         list += `<div class="tks-sc-npcs"><span class="tks-sc-npch">Also here</span> ${p.npc.map(x => {
             const doing = colSummary(x.c);
-            return `<button type="button" class="tks-sc-npc${scOpen === x.c.name ? ' is-on' : ''}" data-bn="sc-open" data-name="${esc(x.c.name)}" aria-expanded="${scOpen === x.c.name}" title="${esc(doing)}">${esc(x.c.name)}${d.dot(x.c.changed)}</button>`;
+            return `<button type="button" class="tks-sc-npc${scNpcOpen === x.c.name ? ' is-on' : ''}" data-bn="sc-open" data-name="${esc(x.c.name)}" aria-expanded="${scNpcOpen === x.c.name}" title="${esc(doing)}">${esc(x.c.name)}${d.dot(x.c.changed)}</button>`;
         }).join('<span aria-hidden="true"> · </span>')}</div>`;
-        const npcOpen = p.npc.find(x => x.c.name === scOpen);
+        const npcOpen = p.npc.find(x => x.c.name === scNpcOpen);
         if (npcOpen) list += scPerson({ ...npcOpen, npc: true }, d, at, latest).replace('class="tks-sc-person is-open"', 'class="tks-sc-person is-open is-npc"');
     }
-    parts.push(`<section class="tks-sc-sec tks-sc-here" aria-label="Here"><div class="tks-sc-head"><h4 class="tks-sc-h">Here</h4>${count ? `<span class="tks-sc-n">${count}</span>` : ''}<span class="tks-bn-gap"></span>${colSetBtn()}</div>
+    // opens or closes the main cast together (everyone listed, when nobody is main)
+    const names = (p.main.length ? p.main : people).map(x => x.c.name), allOpen = names.length > 0 && names.every(scIsOpen);
+    const openAll = names.length > 1 ? `<button type="button" class="tks-sc-link" data-bn="sc-open-all" data-names="${esc(JSON.stringify(names))}" aria-pressed="${allOpen}" title="${allOpen ? 'Close' : 'Open'} the details of ${esc(names.join(', '))}">${allOpen ? 'Close all' : 'Open all'}</button>` : '';
+    parts.push(`<section class="tks-sc-sec tks-sc-here" aria-label="Here"><div class="tks-sc-head"><h4 class="tks-sc-h">Here</h4>${count ? `<span class="tks-sc-n">${count}</span>` : ''}<span class="tks-bn-gap"></span>${openAll}${colSetBtn()}</div>
         ${list || '<span class="tks-dkc-empty">No one in this tracker.</span>'}</section>`);
     const away = m.away?.items || [];
     if (away.length) {
@@ -3131,8 +3093,6 @@ function scRender(bar, m, s, d, at, latest) {
             ${colAwayOpen ? '' : `<span class="tks-sc-hint">${esc(first.name)}${first.place ? ` · ${esc(first.place)}` : ''}</span>`}<i class="fa-solid fa-chevron-right tks-sc-chev" aria-hidden="true"></i></button>
             ${colAwayOpen ? `<div class="tks-sc-awaylist">${away.map(a => `<span class="tks-sc-an">${esc(a.name || '')}${d.dot(a.changed)}</span><span class="tks-sc-ap">${esc(a.place || '')}</span>`).join('')}</div>` : ''}</section>`);
     }
-    const cu = scComingUp(d.time?.value || '');
-    if (cu) parts.push(cu);
     const top = body.scrollTop;
     body.removeAttribute('role');
     body.innerHTML = parts.join('');
@@ -3726,7 +3686,7 @@ export function startDisplay(h = {}) {
         const link = document.createElement('link');
         link.id = 'scribe-display-css';
         link.rel = 'stylesheet';
-        link.href = '/scripts/extensions/third-party/SillyTavern-Scribe/display/style.css';
+        link.href = new URL('./style.css', import.meta.url).href;
         document.head.appendChild(link);
     }
     window.TrackerStyles = Object.assign(window.TrackerStyles || {}, { refresh: () => scheduleBanner() });

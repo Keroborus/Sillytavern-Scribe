@@ -87,6 +87,18 @@ export function isHere(place, location) {
     return segs[0] === p || segs.slice(0, 2).includes(p) || (p.length >= 6 && segs[0].includes(p));
 }
 
+// 0.13.4: does the story show this person going out? Models write "Left Great Hall, destination unknown" for people
+// who only drift to the buffet (12-29 chat #81, five at once).
+const EXIT = /\b(?:left(?! (?:hand|arm|side|shoulder|elbow|eye|ear|foot|leg|knee|wrist|cheek|temple|of\b))|leav(?:e|es|ing)|exit(?:s|ed|ing)?|depart(?:s|ed|ing)?|(?:walk|step|slip|storm|stalk|stride|strode|duck|head|go|goes|went|going|gone|move|file|usher|led|lead|march|stride|sweep|swept|pad|jog|run|ran|bolt|wander|disappear|vanish|follow)(?:s|ed|ped|ing|ping|d)?\b[^.!?]{0,40}\b(?:out|outside|away|off|home|upstairs|downstairs|through the (?:\w+ )?(?:door|doors|doorway|arch|gate|portal)|down the (?:\w+ )?(?:hall|hallway|corridor|stairs|steps|street|path)|into the (?:\w+ )?(?:hall|hallway|corridor|night|street|kitchen|elevator|lift))|door (?:\w+ )?(?:closed|shut|clicked|swung|slammed)|drove|teleport\w*|bifrost|elevator|good ?night|goodbye)\b/i;
+const GROUP = /\b(?:they|them|everyone|everybody|the others|the rest|the (?:team|group|crowd|guests|men|women|two|three|four)|both|all of them)\b/i;
+/** The sentences that name them (and the one after, for "He walked out"), or the group, show someone going out. */
+export function shownLeaving(name, text) {
+    const parts = String(name).split(/\s+/).filter((w) => w.length > 2);
+    const own = new RegExp(`(?<!\\p{L})(?:${parts.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|') || '\\0'})(?!\\p{L})`, 'iu');
+    const lines = String(text || '').split(/(?<=[.!?…]["”*']?)\s+|\n+/);
+    return lines.some((l, i) => EXIT.test(l) && (own.test(l) || GROUP.test(l) || (i > 0 && own.test(lines[i - 1]) && /\b(?:he|she|his|her)\b/i.test(l))));
+}
+
 const APART = /\b(phone|calls?|calling|text(?:s|ing)?|video|radio|comms?|mirror|projection|message)\b/i;
 /** Off-screen, but put beside someone who's in the scene ("Receiving line, being presented to Odin"): a spot in the
  *  scene's own space, not another place. Not for "Left …", "Heading to …", "Thor's room" or a call. (0.13.1) */
@@ -95,6 +107,66 @@ export function besideSomeoneHere(where, people) {
     if (!w.trim() || awayWords(w) || APART.test(w) || /\b(left|leaving|heading|headed|on (?:the|his|her|their) way|outside)\b/i.test(w)) return false;
     return Object.entries(people || {}).some(([n, p]) => p.here && [n, n.split(/\s+/)[0]].some((x) => x.length > 2
         && new RegExp(`\\b(?:to|with|by|beside|behind|near|before|facing|opposite|alongside|next to|in front of)\\s+(?:the\\s+)?${x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}'’])`, 'iu').test(w)));
+}
+
+// 0.14.0: proof of leaving. The model copies the sentence that shows someone going out (Exit); it has to be in the story.
+const plainWords = (s) => String(s || '').toLowerCase().replace(/[‘’]/g, "'").replace(/[^\p{L}\p{N}']+/gu, ' ').replace(/(^| )'+|'+(?= |$)/g, '$1').trim().split(/\s+/).filter(Boolean);
+/** Is this line in the text? Case, punctuation and markup don't count; a slip in a word or a cut with "…" is allowed. */
+export function lineInText(quote, text) {
+    const hay = ` ${plainWords(text).join(' ')} `;
+    const parts = String(quote || '').split(/…|\.{3,}/).map(plainWords).filter((w) => w.length);
+    if (parts.reduce((n, w) => n + w.length, 0) < 3) return false;
+    return parts.every((w) => {
+        if (hay.includes(` ${w.join(' ')} `)) return true;
+        const need = Math.max(4, Math.ceil(w.length * 0.6));
+        for (let i = 0; i + need <= w.length; i++) if (hay.includes(` ${w.slice(i, i + need).join(' ')} `)) return true;
+        return false;
+    });
+}
+/** Can the line be about them: it names them, a group or he/she/they/I, or nobody else on the tracker. */
+function lineFits(name, quote, people) {
+    const has = (n) => { const w = plainWords(quote).map((x) => x.replace(/'s$/, '')); return plainWords(n).some((x) => x.length > 2 && w.includes(x)); };
+    return has(name) || GROUP.test(quote) || /\b(?:he|she|his|her|him|their|I|my|we|our)\b/i.test(quote) || !Object.keys(people || {}).some((n) => !sameName(n, name) && has(n));
+}
+const WAY_OUT = /\b(?:doors?|doorway|arch(?:way)?|threshold|stairs|staircase|corridor|hallway|outside|elevator|lift|portal|gates?)\b/i;
+
+// 0.14.1: the story closes a door on them. Read by paragraph, only for people the model already put off-screen
+// (12-29 chat #91: "before it rolled through and the doors took them"; Scott isn't named, "them" covers him).
+const WAY = '(?:doors?|doorway|arch(?:way)?|threshold|gates?|portal|elevator|lift)';
+const GONE_THROUGH = new RegExp(`\\b${WAY}\\s+(?:had\\s+|then\\s+)?(?:took|swallowed|closed (?:behind|after|on)|shut (?:behind|after|on)|swung (?:shut|closed) (?:behind|after|on))\\s+(?:him|her|them)\\b|\\b(?:walked|rolled|passed|went|slipped|stepped|strode|filed|swept|disappeared|vanished|hurried|marched|wheeled)\\s+(?:out\\s+)?through\\s+(?:the\\s+)?(?:\\w+\\s+)?${WAY}\\b|\\b(?:out|gone)\\s+(?:through|of)\\s+the\\s+(?:\\w+\\s+)?(?:room|hall|building|${WAY})\\b`, 'i');
+export function goneThrough(name, text) {
+    const parts = plainWords(name).filter((w) => w.length > 2);
+    return String(text || '').split(/\n+/).some((para) => {
+        if (!GONE_THROUGH.test(para)) return false;
+        const words = plainWords(para).map((w) => w.replace(/'s$/, ''));
+        return parts.some((w) => words.includes(w)) || /\b(?:them|they|everyone|the others|the rest)\b/i.test(para);
+    });
+}
+/** The paragraph a quoted line comes from. */
+const paragraphOf = (quote, text) => String(text || '').split(/\n+/).find((para) => lineInText(quote, para)) || '';
+
+const SPOT = /^(?:(?:at|by|near|beside|in|on|behind|against|along|around|next to|in front of)\s+)?(?:the\s+)?(?:[\p{L}'’-]+\s+)?(?:dais|buffet|refreshments?|pillars?|columns?|windows?|tables?|stage|podium|dance ?floor|receiving line|corner|alcove|fireplace|hearth|throne|(?:far|near|other|opposite) (?:end|side|wall))(?!\p{L})/iu;
+/** Off-screen, but at a spot of the scene's own room: "Far end of the hall, near the buffet" or "Dais, Great Hall"
+ *  while the scene is in the Great Hall. (0.13.5, 12-29 chat #81: five X-Men at the buffet) */
+export function spotInRoom(where, location) {
+    const w = String(where || '');
+    if (!w.trim() || awayWords(w) || APART.test(w) || /\b(?:left|leaving|heading|headed|on (?:the|his|her|their) way|outside|beyond|next door)\b/i.test(w)) return false;
+    const room = cleanPlace(String(location || '').split(',')[0]);
+    if (!room) return false;
+    const words = room.split(/\s+/);
+    const noun = words[words.length - 1].replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const of = new RegExp(`\\b(?:end|side|edge|corner|back|front|middle|cent(?:er|re)|half|wall)\\s+of\\s+(?:the\\s+)?((?:[\\p{L}'’-]+\\s+){0,2})${noun}(?![\\p{L}'’-])`, 'iu').exec(w);
+    if (of) return (of[1] || '').toLowerCase().split(/\s+/).filter(Boolean).every((x) => words.includes(x));
+    const segs = w.split(',').map((x) => x.trim()).filter(Boolean);
+    return SPOT.test(segs[0]) && segs.slice(1).some((x) => cleanPlace(x) === room);
+}
+
+/** Someone else in the scene is placed with them ("Seated on a bench, facing Xavier"). (0.13.5) */
+export function placedWith(name, people) {
+    const parts = String(name).split(/\s+/).filter((x) => x.length > 2 && !/^(?:the|professor|doctor|captain|lady|lord|prince|princess|king|queen|agent)$/i.test(x)).map((x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+    if (!parts.length) return false;
+    const re = new RegExp(`(?<!\\p{L})(?:${parts.join('|')})(?!\\p{L})`, 'iu');
+    return Object.entries(people || {}).some(([n, p]) => p.here && !sameName(n, name) && re.test(String(p.posture || '')));
 }
 
 export const samePlace = (a, b) => !!a && !!b && cleanPlace(String(a).split(',')[0]) === cleanPlace(String(b).split(',')[0]);
@@ -174,31 +246,79 @@ export function guardPresence(state, prev, o) {
     const mentionedNow = o.mentionedNow || (() => true);
     const wasHere = (n) => { const k = findName(prev.people, n); return !!(k && prev.people[k].here); };
     // was in the scene at this very place within the last few states (they stayed behind when the scene left)
-    const stayedHere = (n) => (o.history || []).slice(0, 12).some((h) => {
+    const stayedHere = (n) => (o.history || []).slice(0, 20).some((h) => {
         const k = findName(h.people || {}, n);
         return k && h.people[k].here && samePlace(h.scene?.place, place);
     });
+    // 0.14.1: "Great Hall" is not the scene's place when that is "Gallery, Great Hall, …" and the Great Hall was a
+    // scene of its own (12-29 chat #96: everyone left in the hall was pulled into the gallery)
+    const own = (p) => cleanPlace(String(p || '').split(',')[0]);
+    const placesBefore = new Set([prev, ...(o.history || [])].map((h) => own(h?.scene?.place)).filter(Boolean));
+    const hereAt = (where) => isHere(where, place) && (own(where) === own(place) || !placesBefore.has(own(where)));
     const held = o.held || new Set();
     const isHeld = (n) => [...held].some((h) => sameName(h, n));
     const bringBack = (name) => {
         const p = state.people[name];
         state.people[name] = { tier: p.tier, here: true, where: '', ...lastFields(o.history ? [prev, ...o.history] : [prev], name, o.cfg, p.tier) };
+        // "Great Hall, near the buffet": the spot is where they stand now (0.14.0)
+        const spot = String(p.where || '').split(',').map((x) => x.trim()).filter(Boolean).slice(1).filter((x) => !norm(place).includes(norm(x))).join(', ');
+        if (spot && 'posture' in state.people[name] && hereAt(p.where)) state.people[name].posture = spot[0].toUpperCase() + spot.slice(1);
     };
+    // 0.14.0: a line of the story shows them going out: none of the rules below bring them back. Put at a spot of
+    // this very room, the line has to name a way out ("Scott steered Bobby to the buffet" doesn't).
+    const quoteOf = (n) => (o.exits ? o.exits(n) : '');
+    r.said = Object.fromEntries(Object.entries(state.people).filter(([n, p]) => !p.here && wasHere(n)).map(([n, p]) => [n, `${p.where || 'no place'}${quoteOf(n) ? `; line: "${quoteOf(n)}"` : o.exits ? '; no line' : ''}`]));
+    const proved = new Set(!same || !o.exits ? [] : Object.entries(state.people).filter(([n, p]) => {
+        const q = quoteOf(n);
+        if (p.here || !wasHere(n)) return false;
+        if (goneThrough(n, o.latestText)) return true;
+        const text = o.recentText || o.latestText;
+        if (!q || !lineInText(q, text) || !lineFits(n, q, state.people)) return false;
+        return !(hereAt(p.where) || spotInRoom(p.where, place)) || EXIT.test(q) || WAY_OUT.test(q) || GONE_THROUGH.test(paragraphOf(q, text));
+    }).map(([n]) => n));
+    for (const n of proved) {
+        const p = state.people[n];
+        if (quoteOf(n)) p.exit = quoteOf(n);
+        if (vaguePlace(p.where) || hereAt(p.where) || spotInRoom(p.where, place)) p.where = `Left ${place.split(',')[0].trim().replace(/^the\s+/i, '')}`;
+    }
 
     // 1. mass drop
     if (same) {
-        const suspects = Object.entries(state.people).filter(([n, p]) => !p.here && !isHeld(n) && wasHere(n) && !/^left\b/i.test(p.where) && (vaguePlace(p.where) || isHere(p.where, place))).map(([n]) => n);
+        const suspects = Object.entries(state.people).filter(([n, p]) => !p.here && !isHeld(n) && !proved.has(n) && wasHere(n) && !/^left\b/i.test(p.where) && (vaguePlace(p.where) || hereAt(p.where))).map(([n]) => n);
         if (suspects.length >= (o.massDrop ?? 3)) for (const n of suspects) if (mentioned(n)) { bringBack(n); r.restored.push(n); }
+    }
+    // 1b. "Left <this place>" without the story showing them go: still here (0.13.4)
+    if (same && o.latestText) for (const [n, p] of Object.entries(state.people)) {
+        // only with nowhere to go, or still standing there: "Left the hall through the side door" is a real exit
+        if (p.here || isHeld(n) || proved.has(n) || !wasHere(n) || !/^left\b.*?(?:destination unknown|unknown destination|[,;]\s*(?:still|standing|sitting|seated|leaning|watching|waiting|lingering|near|beside|by)\b)/i.test(p.where || '') || shownLeaving(n, o.latestText)) continue;
+        const from = p.where.replace(/^left\s+(?:the\s+)?/i, '').split(/[,;]/)[0];
+        if (!isHere(from, place) && !isHere(from, prevPlace)) continue;
+        bringBack(n);
+        (r.stillHere ||= []).push(n);
     }
     // 2. same place
     for (const [n, p] of Object.entries(state.people)) {
-        if (!p.here && !isHeld(n) && isHere(p.where, place) && mentioned(n)) { bringBack(n); r.here.push(n); }
+        if (!p.here && !isHeld(n) && !proved.has(n) && hereAt(p.where) && mentioned(n)) { bringBack(n); r.here.push(n); }
+    }
+    // 1c. at a spot of this very room (0.13.5); also when the scene comes back to the room they stayed in
+    for (const [n, p] of Object.entries(state.people)) {
+        if (p.here || isHeld(n) || proved.has(n) || !((same && wasHere(n)) || stayedHere(n)) || !spotInRoom(p.where, place)) continue;
+        const spot = p.where;
+        bringBack(n);
+        if ('posture' in state.people[n]) state.people[n].posture = spot;
+        (r.spot ||= []).push(n);
+    }
+    // 1d. gone from the same place, and no line of the story shows it: still here (0.14.0)
+    if (same && o.exits) for (const [n, p] of Object.entries(state.people)) {
+        if (p.here || isHeld(n) || proved.has(n) || !wasHere(n) || shownLeaving(n, o.latestText) || (!quoteOf(n) && wentSomewhere(p.where, place, o.latestText))) continue;
+        bringBack(n);
+        (r.noExit ||= []).push(n);
     }
     // 2a. a spot beside someone who's here; again until nobody is added ("behind Cassie", once Cassie is back)
     if (same) for (let more = true; more;) {
         more = false;
         for (const [n, p] of Object.entries(state.people)) {
-            if (p.here || isHeld(n) || !(wasHere(n) || stayedHere(n)) || !besideSomeoneHere(p.where, state.people)) continue;
+            if (p.here || isHeld(n) || proved.has(n) || !(wasHere(n) || stayedHere(n)) || !besideSomeoneHere(p.where, state.people)) continue;
             const spot = p.where;
             bringBack(n);
             if ('posture' in state.people[n]) state.people[n].posture = spot;
@@ -209,18 +329,19 @@ export function guardPresence(state, prev, o) {
     // 2b. the scene moved to where they were waiting (0.5.4: Chapter 2 #55, Loki left in the briefing room;
     // the others walked back in and he wasn't named in that message)
     if (!same) for (const [n, p] of Object.entries(state.people)) {
-        if (!p.here && !isHeld(n) && !/^left\b/i.test(p.where) && isHere(p.where, place) && stayedHere(n)) { bringBack(n); r.joined.push(n); }
+        if (!p.here && !isHeld(n) && !/^left\b/i.test(p.where) && hereAt(p.where) && stayedHere(n)) { bringBack(n); r.joined.push(n); }
     }
     // 3. dropped by the reply
     const leftAt = String(prevPlace || '').split(',').map((x) => x.trim()).filter(Boolean).slice(0, 2).join(', ') || 'Unknown';
     for (const n of o.dropped || []) {
         const p = state.people[n];
-        if (!p?.here || isHeld(n)) continue;
+        // (!wasHere: just brought in by the rules above, not carried over; 12-29 chat #49, Odin sent to the gallery)
+        if (!p?.here || isHeld(n) || !wasHere(n)) continue;
         if (same) r.kept.push(n);
         else { state.people[n] = { tier: p.tier, here: false, where: leftAt }; r.left.push(n); }
     }
     // 4. arrivals
-    const brought = new Set([...r.restored, ...r.here, ...(r.beside || []), ...r.joined, ...r.kept].map(norm));
+    const brought = new Set([...r.restored, ...r.here, ...(r.beside || []), ...(r.spot || []), ...(r.noExit || []), ...(r.stillHere || []), ...r.joined, ...r.kept].map(norm));
     for (const [n, p] of Object.entries(state.people)) {
         if (!p.here || p.tier !== 'support' || wasHere(n) || brought.has(norm(n)) || mentionedNow(n)) continue;
         const pk = findName(prev.people, n);
@@ -238,7 +359,7 @@ export function guardPresence(state, prev, o) {
         });
         if (met.length) {
             for (const [n, p] of Object.entries(state.people)) {
-                if (!p.here || !wasHere(n) || met.includes(n) || brought.has(norm(n)) || mentionedNow(n)) continue;
+                if (!p.here || !wasHere(n) || met.includes(n) || brought.has(norm(n)) || mentionedNow(n) || placedWith(n, state.people)) continue;
                 if (o.persona && sameName(n, o.persona)) continue;
                 state.people[n] = { tier: p.tier, here: false, where: leftAt };
                 r.stayed.push(n);
@@ -247,11 +368,12 @@ export function guardPresence(state, prev, o) {
     }
     // 5. an NPC carried along when the scene moved (0.6.1: Chapter 2 #33, the gate agent "walked" to the
     // Operations Hall). Role names share words with places ("gate desk"), so every word of the name must be in
-    // the latest message.
+    // the latest message. Not for people with a name: the reply says they came along, as with the supporting cast
+    // (0.13.5, 12-29 chat #96: Xavier, called "Charles", dropped while Cassie was talking to him in the gallery).
     if (!same && o.latestText) {
         const words = new Set(String(o.latestText).toLowerCase().match(/\p{L}[\p{L}'’-]*/gu) || []);
         for (const [n, p] of Object.entries(state.people)) {
-            if (!p.here || p.tier !== 'npc' || !wasHere(n) || brought.has(norm(n))) continue;
+            if (!p.here || p.tier !== 'npc' || !wasHere(n) || brought.has(norm(n)) || o.isNamed?.(n) || placedWith(n, state.people)) continue;
             const parts = norm(n).split(/\s+/).filter((w) => w.length > 2);
             if (parts.length && parts.every((w) => words.has(w))) continue;
             state.people[n] = { tier: p.tier, here: false, where: leftAt };
@@ -264,6 +386,15 @@ export function guardPresence(state, prev, o) {
 // Words that say nothing about which place it is.
 const PLACE_FILLER = new Set(['the', 'a', 'an', 'of', 'to', 'in', 'at', 'on', 'by', 'near', 'with', 'and', 'down', 'up', 'outside', 'inside', 'heading', 'headed', 'going', 'gone', 'way', 'toward', 'towards', 'back', 'her', 'his', 'their', 'room', 'area', 'hall', 'hallway', 'corridor', 'building', 'floor', 'level', 'wing', 'side', 'part', 'somewhere', 'elsewhere', 'still', 'probably', 'likely']);
 const placeWords = (p) => (String(p || '').split(',')[0].toLowerCase().match(/\p{L}[\p{L}'’-]+/gu) || []).filter((w) => w.length > 2 && !PLACE_FILLER.has(w));
+
+/** No line given, but the message names where they went, and it isn't a spot in this room: believed. (0.14.0) */
+function wentSomewhere(where, place, text) {
+    if (vaguePlace(where) || SPOT.test(String(where).trim()) || isHere(where, place) || spotInRoom(where, place)) return false;
+    const room = new Set(plainWords(place));
+    const words = plainWords(where).filter((w) => w.length > 3 && !PLACE_FILLER.has(w) && !room.has(w) && !/^(?:left|leaving|destination|unknown|walking|through|toward|towards|heading|with|from|standing|watching|near|beside)$/.test(w));
+    const said = new Set(plainWords(text));
+    return words.some((w) => said.has(w));
+}
 
 /**
  * People who just left the scene (here in prev, off-screen now), in place:
@@ -304,18 +435,36 @@ export function checkDepartures(state, prev, recentText) {
 
 const ORG = /\b(?:services|service|inc|corp|corporation|company|co|llc|ltd|agency|department|dept|police|precinct|bureau|security|protective|news|media|council|committee|office|group|team|unit|squad|division|staff|crew|union|bank|hospital|school|university)\b\.?$/i;
 
+const ROLE = /\b(?:attendant|guards?|agent|diplomat|official|officer|driver|waiter|waitress|server|servant|bartender|barista|clerk|cashier|receptionist|nurse|doctor|paramedic|soldier|gunman|attacker|assistant|worker|vendor|guest|stranger|teenager|partner|man|woman|boy|girl|kid|child|member|npc)s?$/i;
+
+/**
+ * Is this NPC a person with a name (Logan, Professor Xavier), not a role (Norwegian Diplomat, Gunman 1)? (0.13.2)
+ * A role by its last word, or because the story writes that word more often as "the diplomat" than capitalised.
+ * @param {string} text the story so far
+ */
+export function namedPerson(name, text = '') {
+    const last = String(name || '').replace(/[\s#\d()]+$/, '').trim().split(/\s+/).pop() || '';
+    if (last.length < 2 || ROLE.test(last) || ORG.test(last)) return false;
+    const esc = last.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const count = (re) => (String(text).match(re) || []).length;
+    const asRole = count(new RegExp(`\\b(?:[Tt]he|[Aa]n?|[Aa]nother|[Hh]is|[Hh]er|[Tt]heir)\\s+(?:[\\p{L}'’-]+\\s+)?${esc.toLowerCase()}(?!\\p{L})`, 'gu'));
+    return asRole <= count(new RegExp(`(?<!\\p{L})${esc[0].toUpperCase()}${esc.slice(1)}(?!\\p{L})`, 'gu'));
+}
+
 /**
  * Who stays on the off-screen list (in place): main and supporting characters and the "Also track" names.
  * NPCs who left the scene drop off (2026-12-10, Peace chat #165–174), and so do organisations (2026-12-20).
+ * 0.13.2: not the NPCs `keep` names (people with a name who were in the scene); ageOffscreen lets them go later.
  * One person under a short and a full name: the off-screen copy goes when the other is here; of two off-screen
  * copies the shorter name goes.
  * @returns {{npcs: string[], orgs: string[], merged: string[]}}
  */
-export function tidyOffscreen(state, cast) {
+export function tidyOffscreen(state, cast, keep = () => false) {
     const r = { npcs: [], orgs: [], merged: [] };
     for (const [n, p] of Object.entries(state.people)) {
         if (p.here) continue;
         if (alsoTracked(n, cast)) continue;
+        if (p.tier === 'npc' && keep(n)) continue;
         if (p.tier === 'npc') { delete state.people[n]; r.npcs.push(n); continue; }
         if (ORG.test(n.trim()) && !listsWritten(cast)) { delete state.people[n]; r.orgs.push(n); }
     }
@@ -651,12 +800,13 @@ export function promptCfg(cfg, { sameKeys = new Set(), freshKeys = new Set(), sa
 }
 
 /** Reminder lines for the end of the request. */
-export function reminders(s, cfg) {
+export function reminders(s, cfg, { list = false } = {}) {
     const out = [];
     const own = s.prompts || {};
     const mine = (k) => (own[k] && String(own[k]).trim() ? String(own[k]).trim() : '');
-    if (s.presenceGuard !== false) {
+    if (s.presenceGuard !== false && !list) {
         out.push(mine('reminderPresence') || 'Reminder: Here is true only for people physically in the scene\'s location at the end of the latest message. If the scene moved to a new place (a car, another room, another building), only the people the text puts in that new place are Here; everyone who stayed behind gets Here: false and Where = the place they were left ("Great Hall, embassy"). Being mentioned, talked about, on the phone, texting, or seen in the distance does not make someone Here: they arrive when they reach the scene.');
+        if (s.exitProof !== false) out.push('Reminder: someone who was Here in the previous tracker becomes Here: false in the same Location only with an Exit: the sentence of the story that shows them going out of the room, copied word for word. It is checked against the story. No such sentence: they are still Here.');
     }
     if (s.vagueOutfits !== false) out.push(mine('reminderOutfits') || 'OUTFITS: when someone changes clothes and the text doesn\'t say into what ("fresh clothes", "got dressed", "changed"), choose a specific complete outfit yourself that fits them, the place, the weather and the time of day, and write it in full like any other outfit. Never write placeholders such as "fresh clean clothes", "new outfit" or "casual clothes".');
     const sameKeys = new Set(s.sameValues === false ? [] : s.sameFields || []);
@@ -734,7 +884,7 @@ export function keepHandEdits(state, prev, held, mentionedNow = () => false) {
 }
 
 /**
- * 0.11.0: supporting characters who haven't been in the scene for `age` trackers, and aren't named in the
+ * 0.11.0: supporting characters (0.13.2: and named NPCs) who haven't been in the scene for `age` trackers, and aren't named in the
  * last few messages, leave the off-screen list. Main characters and Also track stay. The story brings
  * them back as soon as they appear. In place.
  */
@@ -744,7 +894,7 @@ export function ageOffscreen(state, prev, history, cast, age, mentioned = () => 
     const past = [prev, ...(history || [])].filter(Boolean);
     if (past.length < age) return gone;     // not enough trackers yet to tell
     for (const [n, p] of Object.entries(state.people)) {
-        if (p.here || p.tier !== 'support' || alsoTracked(n, cast) || mentioned(n)) continue;
+        if (p.here || p.tier === 'main' || alsoTracked(n, cast) || mentioned(n)) continue;
         const seenHere = past.slice(0, age).some((st) => { const k = findName(st.people || {}, n); return k && st.people[k].here; });
         if (seenHere) continue;
         delete state.people[n];

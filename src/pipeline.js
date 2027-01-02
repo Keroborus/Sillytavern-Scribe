@@ -6,7 +6,9 @@
 
 import { mergeState, findName, emptyState } from './model.js';
 import { renamePeople } from './names.js';
-import { guardPresence, tidyOffscreen, checkTime, checkZone, parsePlaceZones, activeHolds, keepHandEdits, ageOffscreen, staleFresh, applyLocks, lastValue, vagueOutfits, checkDepartures, holdLooks, keepSpelling } from './checks.js';
+import { guardPresence, tidyOffscreen, checkTime, checkZone, parsePlaceZones, activeHolds, keepHandEdits, ageOffscreen, namedPerson, staleFresh, applyLocks, lastValue, vagueOutfits, checkDepartures, holdLooks, keepSpelling } from './checks.js';
+
+import { addAway } from './presentlist.js';
 
 const TIER_NAME = { main: 'Main cast', support: 'Supporting cast', npc: 'NPCs' };
 const clone = (v) => (typeof structuredClone === 'function' ? structuredClone(v) : JSON.parse(JSON.stringify(v)));
@@ -43,10 +45,22 @@ export function finishState(a) {
         if (renamed.length) fix('presence', `same person, listed name used: ${renamed.join(', ')}`);
     }
 
+    // 0.15.0, the test: who isn't on the simple list is away, where they were last seen; no presence rules
+    if (a.list) addAway(parsed, prev);
+    const guard = s.presenceGuard !== false && !a.list;
+
     // 2. merge
     const sameKeys = new Set(s.sameValues === false ? [] : s.sameFields || []);
     const all = prev ? [prev, ...history] : history;
-    const merged = mergeState(prev, parsed, a.cfg, a.cast, { sameKeys, history: (n, k) => lastValue(all, n, k) });
+    // 0.13.2: NPCs with a name who were in the scene (twice or more), or are already on the off-screen list, stay
+    // on the tracker when they're out of it (12-29 chat #38: eight people left in the Great Hall were deleted)
+    const keepNpc = (n) => {
+        if (!namedPerson(n, a.storyText)) return false;
+        const pk = prev && findName(prev.people, n);
+        if (pk && !prev.people[pk].here) return true;
+        return all.filter((st) => { const k = findName(st?.people || {}, n); return k && st.people[k].here; }).length >= 2;
+    };
+    const merged = mergeState(prev, parsed, a.cfg, a.cast, { keepNpc, sameKeys, history: (n, k) => lastValue(all, n, k) });
     const state = merged.state;
     notes.push(...merged.notes);
     fixes.push(...merged.fixes);
@@ -54,11 +68,20 @@ export function finishState(a) {
     // 3. presence guard
     // 0.11.0: your presence edits still shown by the tracker before
     const held = prev && s.handHolds !== false ? activeHolds(a.hands, prev) : { out: new Set(), removed: new Set(), in: new Set() };
-    if (s.presenceGuard !== false && prev) {
-        const r = guardPresence(state, prev, { held: new Set([...held.out, ...held.removed]), dropped: merged.dropped, mentioned: a.mentioned, mentionedNow: a.mentionedNow, history, cfg: a.cfg, massDrop: s.massDrop, latestText: a.latestText, persona: a.cast?.persona });
+    if (guard && prev) {
+        const r = guardPresence(state, prev, { held: new Set([...held.out, ...held.removed]), dropped: merged.dropped, mentioned: a.mentioned, mentionedNow: a.mentionedNow, history, cfg: a.cfg, massDrop: s.massDrop, latestText: a.latestText, recentText: a.recentText, exits: s.exitProof === false ? null : (n) => { const k = findName(parsed.people, n); return (k && parsed.people[k].exit) || ''; }, isNamed: (n) => namedPerson(n, a.storyText), persona: a.cast?.persona });
+        // 0.14.1: with what the model wrote for them, so a wrong call can be traced
+        const said = (list) => {
+            const by = new Map();
+            for (const n of list) { const w = String(r.said?.[n] || '').slice(0, 160); by.set(w, [...(by.get(w) || []), n]); }
+            return [...by].map(([w, ns]) => (w ? `${ns.join(', ')} (the model wrote: ${w})` : ns.join(', '))).join('; ');
+        };
         fix('presence', [
-            r.restored.length && `kept in the scene: ${r.restored.join(', ')}`,
-            r.here.length && `moved back into the scene (listed off-screen at this location): ${r.here.join(', ')}`,
+            r.restored.length && `kept in the scene: ${said(r.restored)}`,
+            r.here.length && `moved back into the scene (listed off-screen at this location): ${said(r.here)}`,
+            r.stillHere?.length && `kept in the scene (written as "Left", but the story doesn't show them going): ${r.stillHere.join(', ')}`,
+            r.noExit?.length && `kept in the scene (no line in the story shows them leaving): ${said(r.noExit)}`,
+            r.spot?.length && `moved back into the scene (at a spot in this very room): ${said(r.spot)}`,
             r.beside?.length && `moved back into the scene (in the same place, beside someone who's here): ${r.beside.join(', ')}`,
             r.joined?.length && `back in the scene (the scene returned to where they stayed): ${r.joined.join(', ')}`,
             r.stayed?.length && `stayed behind when the scene went to the others (not named in the latest message): ${r.stayed.join(', ')}`,
@@ -82,7 +105,7 @@ export function finishState(a) {
     }
 
     // 3b. where people who just left went
-    if (s.presenceGuard !== false && prev) {
+    if (guard && prev) {
         const r = checkDepartures(state, prev, a.recentText ?? a.latestText ?? '');
         fix('presence', [
             r.left.length && `left with no place given: ${r.left.join(', ')}`,
@@ -92,7 +115,7 @@ export function finishState(a) {
 
     // 4. who stays on the off-screen list
     if (s.offscreenListedOnly !== false) {
-        const r = tidyOffscreen(state, a.cast);
+        const r = tidyOffscreen(state, a.cast, keepNpc);
         fix('presence', [
             r.npcs.length && `taken off the off-screen list (NPC left the scene): ${r.npcs.join(', ')}`,
             r.orgs.length && `taken off the off-screen list (an organisation): ${r.orgs.join(', ')}`,
@@ -102,8 +125,8 @@ export function finishState(a) {
 
     // 4b. 0.11.0: supporting characters away for a long time leave the off-screen list
     if (prev && s.offscreenListedOnly !== false) {
-        const gone = ageOffscreen(state, prev, history, a.cast, Number(s.offscreenAge ?? 20), a.mentioned || (() => true));
-        fix('presence', gone.length && `taken off the off-screen list (not in the scene for ${Number(s.offscreenAge ?? 20)} trackers): ${gone.join(', ')}`);
+        const gone = ageOffscreen(state, prev, history, a.cast, Number(s.offscreenAge ?? 60), a.mentioned || (() => true));
+        fix('presence', gone.length && `taken off the off-screen list (not in the scene for ${Number(s.offscreenAge ?? 60)} trackers): ${gone.join(', ')}`);
     }
 
     // tier changes (an Author's Note list was edited)
